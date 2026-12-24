@@ -19,7 +19,7 @@ workspace_hub/
 ├── HUB.md                             # 【Hub】总驾驶舱（高危警示、4 域一屏、WIP 1+1、决策表、跨机待办）
 ├── .gitattributes                     # 锁定 infra/git_guard/** 为 LF 行尾
 ├── .gitignore                         # 保留 !plugins/workspace-navigator/ui/dist/，忽略缓存
-├── .aiignore                          # 屏蔽 ui/dist/、infra/playbooks/、infra/machines/snapshots/*.json
+├── .aiignore                          # 屏蔽 ui/dist/、infra/machines/snapshots/*.json 等缓存与大产物
 │
 ├── registry/                          # 【底座 1 · 声明式真相源】
 │   ├── projects.yaml                  # 纯活项目极简登记表 + 4 域入口
@@ -44,9 +44,8 @@ workspace_hub/
     ├── README.md                      # 基建域轻入口
     ├── REVIEW.md                      # 静态低频防偏复盘档案（手动触发，不自动写入）
     ├── git_guard/                     # 全局防泄露：ignore + pre-commit + pre-push
-    ├── specs/                         # 3 份去耦合通用参考规范
-    ├── machines/                      # N 机平等：按需生成 snapshots/<machine_id>.{bindings,stats}.json
-    └── playbooks/                     # 4 份长期换机/重装应急剧本（.aiignore 屏蔽）
+    ├── specs/                         # 3 份去耦合通用参考规范（骨架 / 软件与 PS7+uv / Git 与多 Agent）
+    └── machines/                      # N 机平等：按需生成 snapshots/<machine_id>.{bindings,stats}.json
 ```
 
 ---

@@ -83,20 +83,20 @@
     {
       "id": "who_uses_before_delete",
       "severity": "high",
-      "text": "删除或重命名任意目录前，必先运行 py -3 ops/check_workspace.py --who-uses <路径|id> 反查本机与跨机多工具绑定。"
+      "text": "删除或重命名任意目录前，必先运行 py -3 -B ops/check_workspace.py --who-uses <路径|id> 反查本机与跨机多工具绑定。"
     }
   ],
   "physical_boundaries": [
     {
       "zone": "系统盘（通常 C:\\）",
       "title": "无状态系统、常规软件与可重建编程环境",
-      "put": "操作系统、常规安装版软件、IDE/Agent 本体、C:\\uv_envs\\、R/Rtools 与实时轻配置（~/.gemini、~/.dsh、~/.config/git、~/.config/workspace-hub）",
+      "put": "操作系统、常规安装版软件、IDE/Agent 本体、C:\\uv_envs\\、语言运行时与实时轻配置（~/.gemini、~/.dsh、~/.config/git、~/.config/workspace-hub）",
       "avoid": "不可再生业务/个人数据、GB 级聊天记录、大模型权重；uv 虚拟环境在 C 盘时严禁把全局 UV_CACHE_DIR 改到其他分区"
     },
     {
       "zone": "WORKSPACE_ROOT（默认 D:\\Workspace\\）",
-      "title": "多端统一 6 大区核心工作区",
-      "put": "00_Inbox（临时）、10_Work（工作业务）、20_Dev（个人开发）、30_Knowledge（知识资料）、40_Env（环境控制面）、90_Archive（可选物理冷存）",
+      "title": "多端统一核心工作区（默认 6 大区预设，可在 zones[] 自定义）",
+      "put": "按 registry/placement.json 的 zones[] 组织一级分区（默认预设：00_Inbox / 10_Work / 20_Dev / 30_Knowledge / 40_Env / 90_Archive，可零改代码自由增删改名）",
       "avoid": "成品软件本体、安装包、GB 级聊天缓存、重型拆包碎片、大模型权重（HF_HOME / MODELSCOPE_CACHE / TORCH_HOME）"
     },
     {
@@ -177,7 +177,7 @@
           "key": "pkg_name",
           "label": "全英文蛇形包名",
           "default": "my_toolkit",
-          "hint": "强制 lowercase_snake_case，兼容 Python/R import"
+          "hint": "强制 lowercase_snake_case，兼容常规语言包 import"
         }
       ],
       "open_level": "单开该工具库根目录",
@@ -364,7 +364,7 @@
       "severity": "critical",
       "title": "删改目录前必先反查跨机多工具绑定",
       "summary": "DSH / AGY / Orca / SourceGit 强绑定物理路径，直接删改目录名会导致历史会话断链或丢未提交改动。",
-      "rule": "删除或重命名任意目录（含未登记目录）前，必先运行 py -3 ops/check_workspace.py --who-uses <路径|id>；大范围清理先 Dry-Run 或同盘隔离。"
+      "rule": "删除或重命名任意目录（含未登记目录）前，必先运行 py -3 -B ops/check_workspace.py --who-uses <路径|id>；大范围清理先 Dry-Run 或同盘隔离。"
     },
     {
       "id": "git_remote_and_sync",

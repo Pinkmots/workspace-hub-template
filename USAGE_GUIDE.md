@@ -50,7 +50,7 @@ gitleaks version      # 全局 pre-commit 第二层扫描（winget install Gitle
    > 暂不托管到 GitHub 也可以纯本地运行；若在首次运行 `check_workspace.py` 前尚未绑定远端，可先将 `registry/projects.yaml` 中 `workspace_hub` 与 `workspace_navigator` 的 `sync` 暂设为 `local_git`，待绑定**私有** GitHub 仓库后再改回 `github`。
 3. **后续收到新版离线 ZIP 如何增量升级（绝不冲掉个人数据）**：
    - 将新版 ZIP 解压到临时目录；
-   - **仅覆盖框架引擎与规范文件**：`ops/`、`infra/git_guard/`、`infra/specs/`、`infra/playbooks/`、`plugins/workspace-navigator/`、`USAGE_GUIDE.md`、`INIT.md`；
+   - **仅覆盖框架引擎与规范文件**：`ops/`、`infra/git_guard/`、`infra/specs/`、`plugins/workspace-navigator/`、`USAGE_GUIDE.md`、`INIT.md`；
    - **务必保留你自己的 5 类个人文件**：`registry/projects.yaml`、`registry/placement.json`（按需对照新字段手动合并）、`HUB.md`、`queue/QUEUE.md`、`active/BOARD.md`、`infra/REVIEW.md`、`infra/machines/snapshots/*.json`；
    - 你的单机配置在仓外 `~/.config/workspace-hub/local.json` 与 `~/.config/git/local_patterns.json`，升级永远不会被覆盖；
    - 覆盖完成后，在主工作树根目录重跑 `pwsh -File ops/deploy.ps1` → 重启 AGY MCP Server → 运行 `py -3 -B ops/check_workspace.py` 验收。
