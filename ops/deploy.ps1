@@ -19,7 +19,8 @@ param(
     [switch]$SkipPlugin,
     [switch]$SkipProfile,
     [switch]$NonInteractive,
-    [switch]$ForceWorktree
+    [switch]$ForceWorktree,
+    [switch]$SwitchHubRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,24 @@ if (Test-Path -LiteralPath $LocalCfgPath) {
     } catch {
         Write-Warning "现有 $LocalCfgPath 解析失败，将重新生成：$($_.Exception.Message)"
         $existingCfg = $null
+    }
+}
+
+# Guard against accidentally hijacking an existing active hub_root (e.g. deploying from a template or copy)
+$existingHubRaw = ''
+if ($null -ne $existingCfg -and $null -ne $existingCfg.PSObject.Properties['hub_root'] -and $null -ne $existingCfg.hub_root) {
+    $existingHubRaw = "$($existingCfg.hub_root)".Trim()
+}
+if (-not [string]::IsNullOrWhiteSpace($existingHubRaw) -and (Test-Path -LiteralPath $existingHubRaw -PathType Container)) {
+    $normExistingHub = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $existingHubRaw).ProviderPath).TrimEnd('\', '/')
+    $normCurrentHub  = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $HubRoot).ProviderPath).TrimEnd('\', '/')
+    $isCaseSensitiveOs = ($PSVersionTable.PSVersion.Major -ge 6) -and ($IsLinux -or $IsMacOS)
+    $hubCmp = if ($isCaseSensitiveOs) { [System.StringComparison]::Ordinal } else { [System.StringComparison]::OrdinalIgnoreCase }
+    if (-not [string]::Equals($normExistingHub, $normCurrentHub, $hubCmp)) {
+        if (-not $SwitchHubRoot) {
+            throw "Refusing to overwrite existing hub_root ('$normExistingHub') with '$normCurrentHub'. 当前机器已绑定正式 hub_root，请回到该目录执行 ops/deploy.ps1；仅在确需迁移时显式传入 -SwitchHubRoot。"
+        }
+        Write-Warning "已显式传入 -SwitchHubRoot：即将把本机 hub_root 从 '$normExistingHub' 切换为 '$normCurrentHub'。"
     }
 }
 

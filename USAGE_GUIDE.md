@@ -226,6 +226,7 @@ pwsh -File ops/deploy.ps1 -MachineId home -WorkspaceRoot "D:\Workspace"
 | `pre-push` 报 `unregistered repo ... is blocked` 或 `has sync='local_git'` | 仓库未登记为 `sync: github`（全局安全闸门默认 Fail-Closed） | 确认该仓允许外网推送后，在 `registry/projects.yaml` 登记并设 `sync: github`；若为内网合法主机，将其域名加入 `~/.config/git/local_patterns.json` 的 `allowed_push_hosts` |
 | `pre-push` 报 `Cannot resolve WORKSPACE_HUB_ROOT` | 尚未部署 `~/.config/workspace-hub/local.json` 或指针丢失 | 在主工作树根目录重新执行 `pwsh -File ops/deploy.ps1` |
 | `deploy.ps1` 报 `Refusing to run inside linked git worktree` | 在并行 Worktree（`.git` 为文件）中误跑部署 | 切回主工作树根目录重跑 `ops/deploy.ps1` |
+| `deploy.ps1` 报 `Refusing to overwrite existing hub_root` | 本机已绑定另一个仍存在的正式 `hub_root`（防模板仓或副本误跑覆盖） | 回到原正式 `hub_root` 目录执行部署；仅在确需迁移时显式传入 `pwsh -File ops/deploy.ps1 -SwitchHubRoot` |
 | `deploy.ps1` 报 `无法自动推导 WORKSPACE_ROOT` | `hub` 不在 `workspace_ops/` 子目录下且尚无 `local.json` | 显式传入 `-WorkspaceRoot "<你的工作区根目录>"` 再执行 |
 | `[1/6]` 报 `unresolved {zone:...}` 或 `duplicate zone` | 精简/改名 `zones[]` 后忘记同步 `scenarios[].path_template` | 对照报错修改或删除引用已删区键的 scenario |
 | `[3/6]` 报 `sync=github repo missing origin remote` | 登记了 `sync: github` 但该仓库尚未配置 `origin` 远端 | 绑定私有远端 `git remote add origin <URL>`，或暂将 `sync` 改为 `local_git` |

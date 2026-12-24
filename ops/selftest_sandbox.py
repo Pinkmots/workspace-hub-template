@@ -375,25 +375,29 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
         _assert((linked_wt_hub / ".git").is_file(), "linked_wt_hub/.git must be a file")
 
         # ------------------------------------------------------------------
-        # Assertion 1: deploy.ps1 isolation, worktree block, non-git ZIP ok, external_hub ok
+        # Assertion 1: deploy.ps1 isolation, worktree & hub_root hijack guard,
+        #              -SwitchHubRoot, non-git ZIP ok, external_hub ok
         # ------------------------------------------------------------------
-        def _deploy(hub_dir: Path) -> subprocess.CompletedProcess[str]:
-            return _run(
-                [
-                    "pwsh",
-                    "-NoProfile",
-                    "-File",
-                    str(hub_dir / "ops" / "deploy.ps1"),
-                    "-MachineId",
-                    "sandbox1",
-                    "-WorkspaceRoot",
-                    str(custom_ws),
-                    "-SkipProfile",
-                    "-NonInteractive",
-                ],
-                env=base_env,
-                cwd=hub_dir,
-            )
+        def _deploy(
+            hub_dir: Path,
+            switch_hub_root: bool = False,
+            machine_id: str = "sandbox1",
+        ) -> subprocess.CompletedProcess[str]:
+            cmd = [
+                "pwsh",
+                "-NoProfile",
+                "-File",
+                str(hub_dir / "ops" / "deploy.ps1"),
+                "-MachineId",
+                machine_id,
+                "-WorkspaceRoot",
+                str(custom_ws),
+                "-SkipProfile",
+                "-NonInteractive",
+            ]
+            if switch_hub_root:
+                cmd.append("-SwitchHubRoot")
+            return _run(cmd, env=base_env, cwd=hub_dir)
 
         r_dep = _deploy(my_hub)
         _assert(r_dep.returncode == 0, f"A1 deploy my_hub failed: {r_dep.stdout}\n{r_dep.stderr}")
@@ -420,22 +424,59 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
         ):
             _assert((fake_home / ".config" / "git" / rel).is_file(), f"A1 missing installed guard {rel}")
 
+        # Idempotent re-deploy on same hub_root (ignoring case & trailing slash) must pass without -SwitchHubRoot
+        lcfg_variant = dict(lcfg)
+        lcfg_variant["hub_root"] = str(my_hub).replace("\\", "/").lower() + "/"
+        _write_json(local_json_path, lcfg_variant)
+        r_idem = _deploy(my_hub)
+        _assert(
+            r_idem.returncode == 0,
+            f"A1 idempotent re-deploy with case/slash variant failed: {r_idem.stdout}\n{r_idem.stderr}",
+        )
+        lcfg_before_hijack_raw = local_json_path.read_text(encoding="utf-8")
+
         r_wt = _deploy(linked_wt_hub)
         _assert(
             r_wt.returncode != 0 and "Refusing to run inside linked git worktree" in (r_wt.stdout + r_wt.stderr),
             f"A1 linked worktree was not blocked: rc={r_wt.returncode} out={r_wt.stdout} err={r_wt.stderr}",
         )
 
-        r_zip = _deploy(nogit_zip_hub)
+        # Anti-hijack hard lock: deploying from another existing directory without -SwitchHubRoot MUST fail
+        # and leave sandbox local.json completely untouched (hub_root stays my_hub).
+        r_hijack = _deploy(external_hub, machine_id="hijacked_id")
+        _assert(
+            r_hijack.returncode != 0
+            and "Refusing to overwrite existing hub_root" in (r_hijack.stdout + r_hijack.stderr),
+            f"A1 hub_root hijack was not blocked: rc={r_hijack.returncode} out={r_hijack.stdout} err={r_hijack.stderr}",
+        )
+        lcfg_after_hijack_raw = local_json_path.read_text(encoding="utf-8")
+        _assert(
+            lcfg_after_hijack_raw == lcfg_before_hijack_raw,
+            "A1 local.json was mutated during refused hub_root hijack",
+        )
+        lcfg_after_hijack = json.loads(lcfg_after_hijack_raw)
+        _assert(
+            Path(lcfg_after_hijack["hub_root"]).resolve() == my_hub.resolve(),
+            f"A1 hub_root changed after refused hijack: {lcfg_after_hijack}",
+        )
+
+        # Non-git ZIP dir with explicit -SwitchHubRoot must succeed and update hub_root
+        r_zip = _deploy(nogit_zip_hub, switch_hub_root=True)
         _assert(
             r_zip.returncode == 0,
             f"A1 non-git ZIP dir was falsely blocked: rc={r_zip.returncode} err={r_zip.stderr}",
         )
+        lcfg_zip = json.loads(local_json_path.read_text(encoding="utf-8-sig"))
+        _assert(
+            Path(lcfg_zip["hub_root"]).resolve() == nogit_zip_hub.resolve(),
+            f"A1 nogit_zip_hub hub_root not updated with -SwitchHubRoot: {lcfg_zip}",
+        )
 
-        r_ext = _deploy(external_hub)
+        # Explicit -SwitchHubRoot to external_hub must succeed and update hub_root
+        r_ext = _deploy(external_hub, switch_hub_root=True)
         _assert(
             r_ext.returncode == 0,
-            f"A1 external_hub deploy failed: rc={r_ext.returncode} out={r_ext.stdout} err={r_ext.stderr}",
+            f"A1 external_hub deploy with -SwitchHubRoot failed: rc={r_ext.returncode} out={r_ext.stdout} err={r_ext.stderr}",
         )
         lcfg_ext = json.loads(local_json_path.read_text(encoding="utf-8-sig"))
         _assert(
@@ -443,9 +484,21 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
             f"A1 external_hub hub_root mismatch: {lcfg_ext}",
         )
 
-        # Re-deploy my_hub as active for Assertions 2-6
-        _assert(_deploy(my_hub).returncode == 0, "A1 re-deploy my_hub failed")
-        _pass(1, "deploy.ps1 isolation, worktree guard, non-git ZIP allow, external hub allow")
+        # Compatibility boundary: if previous hub_root no longer exists on disk, allow rebind without -SwitchHubRoot
+        lcfg_stale = dict(lcfg_ext)
+        lcfg_stale["hub_root"] = str(sandbox_root / "deleted_old_hub")
+        _write_json(local_json_path, lcfg_stale)
+        r_rebind = _deploy(my_hub)
+        _assert(
+            r_rebind.returncode == 0,
+            f"A1 re-deploy after old hub_root removed failed: {r_rebind.stdout}\n{r_rebind.stderr}",
+        )
+        lcfg_rebind = json.loads(local_json_path.read_text(encoding="utf-8-sig"))
+        _assert(
+            Path(lcfg_rebind["hub_root"]).resolve() == my_hub.resolve(),
+            f"A1 hub_root not rebound after old hub_root removed: {lcfg_rebind}",
+        )
+        _pass(1, "deploy.ps1 isolation, worktree & hub_root hijack guard, -SwitchHubRoot, non-git ZIP & external hub")
 
         # ------------------------------------------------------------------
         # Assertion 2: Custom 3-zone check_workspace.py [1/6]-[6/6] 0 ERROR
@@ -622,7 +675,7 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
         # ------------------------------------------------------------------
         # Assertion 7: Out-of-workspace external_hub full loop
         # ------------------------------------------------------------------
-        _assert(_deploy(external_hub).returncode == 0, "A7 deploy external_hub failed")
+        _assert(_deploy(external_hub, switch_hub_root=True).returncode == 0, "A7 deploy external_hub failed")
 
         _assert(
             _pre_push(external_hub, "https://github.com/example/external_hub.git", base_env).returncode == 0,
@@ -787,7 +840,7 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
             "A8 B1 external_hub failed to activate Company-only private rule",
         )
         # 8d: B1 — in-workspace my_hub commits Company-only secret -> BLOCKED
-        _assert(_deploy(my_hub).returncode == 0, "A8 re-deploy my_hub failed")
+        _assert(_deploy(my_hub, switch_hub_root=True).returncode == 0, "A8 re-deploy my_hub failed")
         _assert(
             _stage_and_test_precommit(my_hub, "SANDBOX_CORP_SECRET_993", base_env) == 1,
             "A8 B1 in-workspace my_hub failed to activate Company-only private rule",
