@@ -1,0 +1,399 @@
+{
+  "schema_version": 2,
+  "updated_at": "2026-12-24",
+  "zones": [
+    {
+      "key": "inbox",
+      "dir": "00_Inbox",
+      "label": "临时缓冲",
+      "purpose": "临时草稿、一次性试跑与非 Git 赛马区（arena/）；月底二选一晋升或清空",
+      "avoid": "长期正式项目、重要知识库、任何 git worktree",
+      "register_projects": true,
+      "sensitive": false,
+      "skip_git_scan": false,
+      "public_sanitize": false
+    },
+    {
+      "key": "work",
+      "dir": "10_Work",
+      "label": "工作业务",
+      "purpose": "雇主与工作业务项目、专属脚本与共享上下文；内部是否按公司/部门分层由业务区自治",
+      "avoid": "个人通用开源框架源码、未经审批外推个人 GitHub",
+      "register_projects": true,
+      "sensitive": true,
+      "skip_git_scan": false,
+      "public_sanitize": false
+    },
+    {
+      "key": "dev",
+      "dir": "20_Dev",
+      "label": "个人开发",
+      "purpose": "个人通用工具库（toolkits/）、独立应用（apps_tools/）、Agent 插件（agent_plugins/）、实验（experiments/）与个人仓 Worktree（_worktrees/）",
+      "avoid": "雇主明文数据、公司专属表名、密钥、GB 级未隔离素材与 *.exe 编译产物",
+      "register_projects": true,
+      "sensitive": false,
+      "skip_git_scan": false,
+      "public_sanitize": true
+    },
+    {
+      "key": "knowledge",
+      "dir": "30_Knowledge",
+      "label": "知识资料",
+      "purpose": "面向「人」的个人知识主库（obsidian/）、个人事务（personal/）、深度调研（research/）与外部只读参考资料（references/）",
+      "avoid": "正在高频修改的代码工程、大体积软件安装包",
+      "register_projects": true,
+      "sensitive": false,
+      "skip_git_scan": false,
+      "public_sanitize": false
+    },
+    {
+      "key": "env",
+      "dir": "40_Env",
+      "label": "环境控制面",
+      "purpose": "面向「机器与 AI」的脱敏轻资产：workspace_ops/workspace_hub、通用 AI 资产（ai_assets/）、脚手架模板（templates/）与脱敏配置模板（configs/）",
+      "avoid": "明文密码、API Key、OAuth 凭据、公司业务明细与几十 GB 运行缓存",
+      "register_projects": true,
+      "sensitive": false,
+      "skip_git_scan": false,
+      "public_sanitize": true
+    },
+    {
+      "key": "archive",
+      "dir": "90_Archive",
+      "label": "只读冷存",
+      "purpose": "可选物理冷存区（先拆 work/ 与 personal/ 再按年份）；不登记入 projects.yaml，全局 .aiignore 默认屏蔽，未登记 Git 扫描自动跳过",
+      "avoid": "活跃高频修改项目、公私混放、带大体积可重跑原始 CSV 入库",
+      "register_projects": false,
+      "sensitive": false,
+      "skip_git_scan": true,
+      "public_sanitize": false
+    }
+  ],
+  "top_alerts": [
+    {
+      "id": "agy_sidebar",
+      "severity": "critical",
+      "text": "AGY 侧边栏移除工作区会连带永久删除历史对话与 brain/——历史旧绑定只冻不删，绝不批量清理。"
+    },
+    {
+      "id": "open_single_project",
+      "severity": "critical",
+      "text": "永远单开具体项目目录，绝不整盘打开 WORKSPACE_ROOT。"
+    },
+    {
+      "id": "who_uses_before_delete",
+      "severity": "high",
+      "text": "删除或重命名任意目录前，必先运行 py -3 ops/check_workspace.py --who-uses <路径|id> 反查本机与跨机多工具绑定。"
+    }
+  ],
+  "physical_boundaries": [
+    {
+      "zone": "系统盘（通常 C:\\）",
+      "title": "无状态系统、常规软件与可重建编程环境",
+      "put": "操作系统、常规安装版软件、IDE/Agent 本体、C:\\uv_envs\\、R/Rtools 与实时轻配置（~/.gemini、~/.dsh、~/.config/git、~/.config/workspace-hub）",
+      "avoid": "不可再生业务/个人数据、GB 级聊天记录、大模型权重；uv 虚拟环境在 C 盘时严禁把全局 UV_CACHE_DIR 改到其他分区"
+    },
+    {
+      "zone": "WORKSPACE_ROOT（默认 D:\\Workspace\\）",
+      "title": "多端统一 6 大区核心工作区",
+      "put": "00_Inbox（临时）、10_Work（工作业务）、20_Dev（个人开发）、30_Knowledge（知识资料）、40_Env（环境控制面）、90_Archive（可选物理冷存）",
+      "avoid": "成品软件本体、安装包、GB 级聊天缓存、重型拆包碎片、大模型权重（HF_HOME / MODELSCOPE_CACHE / TORCH_HOME）"
+    },
+    {
+      "zone": "<App_Data>\\（通常 D:\\App_Data\\）",
+      "title": "绿色便携工具、重数据软件目录与沙盒缓存",
+      "put": "Portable_Tools\\（含 _bin\\）、微信/飞书等重数据客户端存储目录、_cache\\（重型工具与模型缓存）、_scratch\\（拆包沙盒与工作仓 Worktree _scratch\\worktrees_work）",
+      "avoid": "需 Git 版本管理或跨机同步的核心源码与个人笔记"
+    },
+    {
+      "zone": "单机额外盘符与个性目录",
+      "title": "仓外指针 ~/.config/workspace-hub/local.json 独立托管",
+      "put": "各机独有的模型盘、下载盘、冷备份盘与 extra_roots 白名单，仅存于本机 local.json（不入 Git，框架升级绝不覆盖）",
+      "avoid": "将单机盘符或特例硬编码进 workspace_hub 通用规范、注册表或项目代码"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "work_project",
+      "index": 1,
+      "category": "工作业务",
+      "title": "新建或接手工作业务项目（分析 / 开发 / 建模 / 监控）",
+      "path_template": "{zone:work}/{group}/{project}",
+      "placeholders": [
+        {
+          "key": "group",
+          "label": "业务分组/组织（自治）",
+          "default": "team_or_org",
+          "hint": "可按组织/模块分层，如 Org/monitoring，完全由业务区自治"
+        },
+        {
+          "key": "project",
+          "label": "项目目录名",
+          "default": "new_project",
+          "hint": "清晰可读的项目或版本目录名"
+        }
+      ],
+      "open_level": "单开具体项目目录（绝不整盘打开 10_Work 或 WORKSPACE_ROOT）",
+      "guardrails": [
+        "10_Work/ 下未在 projects.yaml 显式标记 sync: github 的仓，全局 pre-push 默认禁止推送外网远端",
+        "通用可复用的脱敏引擎放 20_Dev/toolkits/，严禁先建在 20_Dev/ 再挪进 10_Work/",
+        "严禁原地修改已冻结基线版本，新迭代另建版本目录"
+      ]
+    },
+    {
+      "id": "work_shared",
+      "index": 2,
+      "category": "工作共享",
+      "title": "沉淀工作区共享资产（SQL / 字典 / 文档 / 公共数据池）",
+      "path_template": "{zone:work}/{group}/shared/{bucket}",
+      "placeholders": [
+        {
+          "key": "group",
+          "label": "业务分组/组织",
+          "default": "team_or_org",
+          "hint": "与业务项目保持一致的分组路径"
+        },
+        {
+          "key": "bucket",
+          "label": "共享子目录",
+          "default": "shared_docs",
+          "hint": "如 shared_docs / shared_sql / common_lib / exports"
+        }
+      ],
+      "open_level": "在业务项目内引用，或按需单开对应 shared 子目录维护",
+      "guardrails": [
+        "公共大底表通过环境变量 DATA_EXPORT_DIR 读取，严禁跨项目复制大 CSV",
+        "文档/上下文目录严禁存放明文客户数据或密钥"
+      ]
+    },
+    {
+      "id": "personal_toolkit",
+      "index": 3,
+      "category": "个人通用库",
+      "title": "个人通用工具库 / 可复用脱敏框架",
+      "path_template": "{zone:dev}/toolkits/{pkg_name}",
+      "placeholders": [
+        {
+          "key": "pkg_name",
+          "label": "全英文蛇形包名",
+          "default": "my_toolkit",
+          "hint": "强制 lowercase_snake_case，兼容 Python/R import"
+        }
+      ],
+      "open_level": "单开该工具库根目录",
+      "guardrails": [
+        "强制全英文蛇形命名 + 100% 脱敏 + Git Tag 版本化",
+        "严禁混入雇主业务表名、真实数据、客户 ID 或明文密钥",
+        "首次 git init / 提交前先完成值级密钥清零"
+      ]
+    },
+    {
+      "id": "personal_app",
+      "index": 4,
+      "category": "个人应用",
+      "title": "自研独立应用、CLI 或效率工具",
+      "path_template": "{zone:dev}/apps_tools/{project}",
+      "placeholders": [
+        {
+          "key": "project",
+          "label": "项目目录名",
+          "default": "my_tool",
+          "hint": "无空格与特殊字符即可"
+        }
+      ],
+      "open_level": "单开该具体仓库目录",
+      "guardrails": [
+        "GB 级媒体或测试素材放入项目内 _local_assets/ 并通过 .gitignore / .aiignore 隔离",
+        "不把 *.exe / release 打包产物提交进 Git"
+      ]
+    },
+    {
+      "id": "agent_plugin",
+      "index": 5,
+      "category": "生态插件",
+      "title": "自研或二次改写的 Agent / IDE 插件与主题",
+      "path_template": "{zone:dev}/agent_plugins/{plugin}",
+      "placeholders": [
+        {
+          "key": "plugin",
+          "label": "插件目录名",
+          "default": "my-agent-plugin",
+          "hint": "具体插件仓库名"
+        }
+      ],
+      "open_level": "单开该插件源码目录",
+      "guardrails": [
+        "外部上游持续更新 + 本地小改采用 upstream/ + 幂等补丁层解耦",
+        "AGY 全局插件（~/.gemini/config/plugins/）必须同步为实体目录，不认 NTFS Junction"
+      ]
+    },
+    {
+      "id": "personal_experiment",
+      "index": 6,
+      "category": "技术实验",
+      "title": "个人技术原型、算法试水或学习实验",
+      "path_template": "{zone:dev}/experiments/{yyyymm}_{topic}",
+      "placeholders": [
+        {
+          "key": "yyyymm",
+          "label": "年月",
+          "default": "202612",
+          "hint": "YYYYMM"
+        },
+        {
+          "key": "topic",
+          "label": "实验主题",
+          "default": "demo_lab",
+          "hint": "简明主题名"
+        }
+      ],
+      "open_level": "单开该实验目录",
+      "guardrails": [
+        "实验定型后只移不拷晋升至 apps_tools/ 或 toolkits/，淘汰后定期清理或冷存 90_Archive/personal/"
+      ]
+    },
+    {
+      "id": "inbox_scratch",
+      "index": 7,
+      "category": "临时缓冲",
+      "title": "一次性试跑 / 临时草稿 / 非 Git 多 Agent 赛马",
+      "path_template": "{zone:inbox}/{yyyymm}_{topic}",
+      "placeholders": [
+        {
+          "key": "yyyymm",
+          "label": "年月",
+          "default": "202612",
+          "hint": "YYYYMM"
+        },
+        {
+          "key": "topic",
+          "label": "临时主题",
+          "default": "temp_task",
+          "hint": "非 Git 赛马可放 00_Inbox/arena/<主题>"
+        }
+      ],
+      "open_level": "仅打开当前临时任务子目录",
+      "guardrails": [
+        "严禁将任何 git worktree 放进 00_Inbox/（个人仓用 20_Dev/_worktrees/，工作仓用 <App_Data>/_scratch/worktrees_work）",
+        "月底执行二选一（晋升或清空），删除前必先运行 --who-uses 核查工具绑定"
+      ]
+    },
+    {
+      "id": "knowledge_notes",
+      "index": 8,
+      "category": "知识资料",
+      "title": "个人笔记 / 生活事务 / 深度调研 / 外部参考书课",
+      "path_template": "{zone:knowledge}/{bucket}",
+      "placeholders": [
+        {
+          "key": "bucket",
+          "label": "知识子区",
+          "default": "obsidian/my_vault",
+          "hint": "obsidian/my_vault · personal · research · references"
+        }
+      ],
+      "open_level": "按需打开对应子目录（Obsidian 直接在客户端打开主库）",
+      "guardrails": [
+        "30_Knowledge/ 面向「人」；面向机器与 AI 的规则/脚本放 40_Env/",
+        "严禁使用网盘或 Syncthing 直接同步活跃 .git 知识库"
+      ]
+    },
+    {
+      "id": "env_control",
+      "index": 9,
+      "category": "环境控制面",
+      "title": "跨项目 AI 规则资产 / 脚手架模板 / 脱敏轻配置",
+      "path_template": "{zone:env}/{bucket}",
+      "placeholders": [
+        {
+          "key": "bucket",
+          "label": "控制面子区",
+          "default": "ai_assets",
+          "hint": "ai_assets / templates / configs / workspace_ops"
+        }
+      ],
+      "open_level": "单开对应子目录（治理工作统一开 workspace_hub）",
+      "guardrails": [
+        "严禁存放明文密钥、API Key、OAuth 凭据或大体积缓存",
+        "遵循 Pilot-First，不预建空壳模板目录"
+      ]
+    },
+    {
+      "id": "external_software",
+      "index": 10,
+      "category": "软件与沙盒",
+      "title": "绿色便携软件 / 单文件 CLI / 重型拆包沙盒",
+      "path_template": "{app_data}/{bucket}/{name}",
+      "placeholders": [
+        {
+          "key": "app_data",
+          "label": "App_Data 根目录",
+          "default": "D:/App_Data",
+          "hint": "按本机实际数据盘填写"
+        },
+        {
+          "key": "bucket",
+          "label": "用途子区",
+          "default": "Portable_Tools",
+          "hint": "Portable_Tools / Portable_Tools/_bin / _scratch / _cache"
+        },
+        {
+          "key": "name",
+          "label": "工具或沙盒名",
+          "default": "ToolName",
+          "hint": "绿色软件目录名或临时拆包名"
+        }
+      ],
+      "open_level": "不作为代码工作区打开；常规安装版软件默认装系统盘、装完删安装包",
+      "guardrails": [
+        "重数据软件（微信/飞书等）本体装系统盘、数据目录改至 <App_Data>/<软件名>/",
+        "严禁将成品软件本体、安装包或大模型权重放进 WORKSPACE_ROOT"
+      ]
+    }
+  ],
+  "guardrails": [
+    {
+      "id": "agy_sidebar",
+      "severity": "critical",
+      "title": "AGY 侧边栏防删对话红线",
+      "summary": "移出 AGY 工作区会连带永久删除该工作区的历史对话与 brain/ 数据。",
+      "rule": "历史旧绑定只冻不删、绝不批量移除；永远单开具体项目目录，绝不整盘打开 WORKSPACE_ROOT。"
+    },
+    {
+      "id": "who_uses_guard",
+      "severity": "critical",
+      "title": "删改目录前必先反查跨机多工具绑定",
+      "summary": "DSH / AGY / Orca / SourceGit 强绑定物理路径，直接删改目录名会导致历史会话断链或丢未提交改动。",
+      "rule": "删除或重命名任意目录（含未登记目录）前，必先运行 py -3 ops/check_workspace.py --who-uses <路径|id>；大范围清理先 Dry-Run 或同盘隔离。"
+    },
+    {
+      "id": "git_remote_and_sync",
+      "severity": "high",
+      "title": "公私远端隔离、凭据清零与禁网盘同步活跃 .git",
+      "summary": "全局 pre-commit + pre-push 从代码层硬拦密钥泄露与本地仓误推外网。",
+      "rule": "提交/打包前先值级清零密钥且严禁打印明文密钥；工作区内的仓（含仓外 hub 本体）推网络远端，只认 registry/projects.yaml 精确匹配且 sync: github（或命中本机 local_patterns.json 的 allowed_push_hosts）；local_git 仓离线同步只走 --bare 或 git bundle，严禁网盘/Syncthing 直接同步活跃 .git。"
+    },
+    {
+      "id": "worktree_split",
+      "severity": "medium",
+      "title": "Worktree 公私分流且禁放 00_Inbox\\",
+      "summary": "避免月底清收件箱误删并行代码树，同时防止工作仓与个人仓混流。",
+      "rule": "个人仓 Worktree 统一放 20_Dev\\_worktrees\\；工作仓放 <App_Data>\\_scratch\\worktrees_work\\；严禁将可写 data/ 或 outputs/ 设为 Orca Shared Paths。"
+    },
+    {
+      "id": "env_and_cache",
+      "severity": "medium",
+      "title": "UV_CACHE_DIR 同盘硬链接与大模型权重禁区",
+      "summary": "跨盘缓存会使 uv 硬链接失效导致空间暴涨；权重入工作区会污染同步与扫描。",
+      "rule": "日常 Python 虚拟环境在 C:\\uv_envs\\ 时严禁把全局 UV_CACHE_DIR 改到其他分区；HF_HOME / MODELSCOPE_CACHE / TORCH_HOME 严禁放进 WORKSPACE_ROOT。"
+    },
+    {
+      "id": "pilot_first",
+      "severity": "low",
+      "title": "零空壳、项目自治与防元工作内卷",
+      "summary": "workspace_hub 只做导航仪、调度台和安全保险丝，不干涉项目内部规范。",
+      "rule": "不预建空壳目录或空头模板；具体项目的技术栈、数据处理、行业门禁与 AI 约束文件全部由各项目自治。"
+    }
+  ],
+  "ignored_legacy_repos": []
+}

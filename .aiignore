@@ -1,0 +1,7 @@
+# 屏蔽低频应急剧本、跨机机器快照与构建产物，保持 workspace_hub 对话上下文轻量
+infra/playbooks/
+infra/machines/snapshots/*.json
+**/__pycache__/
+**/node_modules/
+plugins/workspace-navigator/ui/dist/
+plugins/workspace-navigator/ui/package-lock.json

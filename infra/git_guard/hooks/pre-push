@@ -1,0 +1,71 @@
+#!/bin/sh
+# Global pre-push remote boundary guard (v3 · multi-machine standard)
+# - Resolves --git-common-dir (Worktree-safe)
+# - Buffers stdin for both global Python guard and chained repo-local pre-push hook
+# - Fail-Closed on missing Python/guard/config errors (emergency bypass: SKIP_PRE_PUSH_GUARD=1)
+
+set -uf
+
+REMOTE_NAME="${1:-}"
+REMOTE_URL="${2:-}"
+HOOK_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PY_GUARD="${HOOK_DIR}/pre_push_guard.py"
+
+# Buffer stdin so both global guard and optional repo-local pre-push hook receive full ref lines
+STDIN_BUF="$(mktemp 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}/git-pre-push-$$.tmp")"
+cleanup() {
+  rm -f "$STDIN_BUF"
+}
+trap cleanup EXIT INT TERM
+cat > "$STDIN_BUF"
+
+if [ "${SKIP_PRE_PUSH_GUARD:-0}" = "1" ]; then
+  echo "[WARN] Global pre-push hook bypassed via SKIP_PRE_PUSH_GUARD=1." >&2
+else
+  # Resolve Python interpreter (Fail-Closed)
+  PYTHON_BIN=""
+  if command -v py >/dev/null 2>&1 && py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="py"
+  elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="python3"
+  elif command -v python >/dev/null 2>&1 && python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="python"
+  elif [ -x "/c/uv_envs/dataworks/Scripts/python.exe" ] && "/c/uv_envs/dataworks/Scripts/python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="/c/uv_envs/dataworks/Scripts/python.exe"
+  elif [ -x "/c/uv_envs/base/Scripts/python.exe" ] && "/c/uv_envs/base/Scripts/python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="/c/uv_envs/base/Scripts/python.exe"
+  fi
+
+  if [ ! -f "$PY_GUARD" ]; then
+    echo "[BLOCKED] Global pre-push hook: missing guard script: $PY_GUARD (Fail-Closed)" >&2
+    exit 1
+  fi
+  if [ -z "$PYTHON_BIN" ]; then
+    echo "[BLOCKED] Global pre-push hook: no Python interpreter found for pre_push_guard.py (Fail-Closed)" >&2
+    exit 1
+  fi
+
+  if [ "$PYTHON_BIN" = "py" ]; then
+    PYTHONUTF8=1 "$PYTHON_BIN" -3 -B "$PY_GUARD" "$REMOTE_NAME" "$REMOTE_URL" < "$STDIN_BUF"
+  else
+    PYTHONUTF8=1 "$PYTHON_BIN" -B "$PY_GUARD" "$REMOTE_NAME" "$REMOTE_URL" < "$STDIN_BUF"
+  fi
+  py_rc=$?
+  if [ "$py_rc" -ne 0 ]; then
+    exit "$py_rc"
+  fi
+fi
+
+# Chain repository-local pre-push hook (Worktree-safe via --git-common-dir) with replayed stdin
+common_dir="$(git -c core.quotepath=false rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ -n "$common_dir" ]; then
+  local_hook="${common_dir}/hooks/pre-push"
+  if [ -f "$local_hook" ] && [ -x "$local_hook" ] && [ "$local_hook" != "${HOOK_DIR}/pre-push" ]; then
+    case "$local_hook" in
+      *"/.config/git/hooks/pre-push") ;;
+      *) "$local_hook" "$REMOTE_NAME" "$REMOTE_URL" < "$STDIN_BUF" || exit $? ;;
+    esac
+  fi
+fi
+
+exit 0

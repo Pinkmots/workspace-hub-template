@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>工作区导航 · Workspace Navigator</title>
+  <style>/* __WN_INLINE_CSS__ */</style>
+</head>
+<body>
+  <div id="app" class="wn-shell">
+    <header class="wn-header">
+      <div class="wn-brand">
+        <div class="wn-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <circle cx="12" cy="12" r="9.2" stroke="currentColor" stroke-width="1.7"/>
+            <polygon points="16.4,7.6 13.4,13.4 10.6,10.6" fill="currentColor"/>
+            <polygon points="7.6,16.4 10.6,10.6 13.4,13.4" fill="currentColor" opacity="0.4"/>
+            <circle cx="12" cy="12" r="1.4" fill="var(--bg-primary)"/>
+          </svg>
+        </div>
+        <div class="wn-brand-text">
+          <div class="wn-title-row">
+            <h1 class="wn-title">工作区导航</h1>
+            <span id="machine-badge" class="wn-chip wn-chip-info">加载中</span>
+            <span id="mode-badge" class="wn-chip wn-chip-muted">0 注入</span>
+          </div>
+          <div id="subtitle-meta" class="wn-subtitle">动态读取 registry/projects.yaml 与 placement.json · 仅点击时向对话注入上下文</div>
+        </div>
+      </div>
+      <div class="wn-header-actions">
+        <button id="btn-clear-ctx" class="wn-btn wn-btn-ghost wn-btn-sm" style="display:none" title="清除当前已挂载到对话输入框的上下文胶囊">清除胶囊</button>
+        <button id="btn-refresh" class="wn-btn wn-btn-secondary wn-btn-sm" title="重新读取 projects.yaml、placement.json 与快照">↻ 刷新</button>
+      </div>
+    </header>
+
+    <!-- Collapsible Top Critical Alerts Banner (from registry/placement.json top_alerts) -->
+    <section id="top-alerts-strip" class="wn-top-alerts" aria-label="高危操作警示">
+      <div class="wn-top-alerts-head">
+        <span class="wn-top-alerts-title">⚠ 高危底线（脚本拦不住的 3 条红线）</span>
+        <button id="btn-toggle-alerts" class="wn-link-btn">收起</button>
+      </div>
+      <div id="top-alerts-body" class="wn-top-alerts-list"></div>
+    </section>
+
+    <!-- Cockpit + 4 Domains -->
+    <section id="cockpit-strip" class="wn-cockpit" aria-label="WIP 驾驶舱">
+      <div class="wn-cockpit-head">
+        <span class="wn-cockpit-label">总驾驶舱（HUB.md · WIP 1+1 · 四域入口）</span>
+        <div class="wn-cockpit-actions">
+          <button id="btn-open-hub" class="wn-link-btn">查看 HUB.md</button>
+          <button id="btn-toggle-cockpit" class="wn-link-btn">收起</button>
+        </div>
+      </div>
+      <div id="cockpit-body" class="wn-cockpit-grid"></div>
+      <div id="domain-strip" class="wn-domain-grid" aria-label="四域导航"></div>
+    </section>
+
+    <nav class="wn-tabs" role="tablist" aria-label="导航视图">
+      <button class="wn-tab is-active" role="tab" data-tab="projects" aria-selected="true">项目导航 <span id="tab-count-projects" class="wn-tab-badge">0</span></button>
+      <button class="wn-tab" role="tab" data-tab="placement" aria-selected="false">新建与落位 <span id="tab-count-scenarios" class="wn-tab-badge">0</span></button>
+      <button class="wn-tab" role="tab" data-tab="lookup" aria-selected="false">反查与空间 <span id="tab-count-machines" class="wn-tab-badge">0</span></button>
+      <button class="wn-tab" role="tab" data-tab="health" aria-selected="false">工作区体检 <span id="tab-count-health" class="wn-tab-badge">6</span></button>
+    </nav>
+
+    <main id="main-content" class="wn-main">
+      <!-- Tab 1: Projects -->
+      <section id="panel-projects" class="wn-panel is-active">
+        <div class="wn-toolbar">
+          <div class="wn-search-wrap">
+            <input id="search-input" class="wn-input" type="search" placeholder="搜索项目名 / id / 别名 / 路径 / 分区 / 备注…" autocomplete="off" />
+          </div>
+          <div id="filter-pills" class="wn-pills"></div>
+        </div>
+        <div class="wn-split">
+          <div id="project-list" class="wn-list" role="listbox" aria-label="项目列表"></div>
+          <aside id="project-detail" class="wn-detail" aria-label="项目详情"></aside>
+        </div>
+      </section>
+
+      <!-- Tab 2: Placement -->
+      <section id="panel-placement" class="wn-panel">
+        <div class="wn-placement-layout">
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <h2>通用场景落位向导（源自 placement.json）</h2>
+              <span class="wn-muted">点选场景 → 填参数实时生成精确路径与开窗指引</span>
+            </div>
+            <div id="scenario-grid" class="wn-scenario-grid"></div>
+          </div>
+          <div id="scenario-builder" class="wn-section-card wn-builder-card"></div>
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <h2>通用物理边界与单机隔离</h2>
+              <span class="wn-muted">落位前先判大层，单机额外盘符隔离在仓外 local.json</span>
+            </div>
+            <div id="boundary-grid" class="wn-boundary-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Who-Uses Lookup & Cross-Machine .stats Space Panel + Guardrails + Key Docs -->
+      <section id="panel-lookup" class="wn-panel">
+        <div class="wn-stack">
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <h2>任意路径 / 项目 ID 递归反查（--who-uses）</h2>
+              <span class="wn-muted">删/改名任意目录（含未登记目录与 Worktree）前核查本机 4+1 工具与跨机快照</span>
+            </div>
+            <div class="wn-lookup-bar">
+              <input id="lookup-input" class="wn-input" type="text" placeholder="输入项目 id / 别名 / 相对路径（如 <区目录>/<分组>/<项目>）或绝对路径…" autocomplete="off" />
+              <button id="btn-run-lookup" class="wn-btn wn-btn-primary">🔍 实时反查</button>
+              <button id="btn-inject-lookup" class="wn-btn wn-btn-secondary" style="display:none">📎 带入排查</button>
+            </div>
+            <div id="lookup-result" class="wn-lookup-result"></div>
+          </div>
+
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <div>
+                <h2>跨机空间占用汇总（.stats 快照 · 各分区与已登记项目）</h2>
+                <div class="wn-muted">仅汇总已配置分区与 projects.yaml 已登记项目，严禁展开未登记子目录名</div>
+              </div>
+              <div class="wn-health-controls">
+                <button id="btn-run-stats" class="wn-btn wn-btn-secondary wn-btn-sm">▶ 实时统计本机</button>
+                <button id="btn-update-stats-snap" class="wn-btn wn-btn-primary wn-btn-sm">💾 统计并更新快照</button>
+              </div>
+            </div>
+            <div id="stats-machine-pills" class="wn-pills" style="margin-bottom:8px"></div>
+            <div id="stats-panel-body"></div>
+          </div>
+
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <h2>通用工作区安全护栏（源自 placement.json）</h2>
+              <span class="wn-muted">第 1 层代码强约束 · 第 2 层入口提示 · 第 3 层项目完全自治</span>
+            </div>
+            <div id="guardrails-grid" class="wn-guardrails-grid"></div>
+          </div>
+
+          <div class="wn-section-card">
+            <div class="wn-section-head">
+              <h2>核心治理与规范文档直达</h2>
+              <span class="wn-muted">点击即可在侧栏或面板内只读预览</span>
+            </div>
+            <div id="key-docs-list" class="wn-docs-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Health Check -->
+      <section id="panel-health" class="wn-panel">
+        <div class="wn-stack">
+          <div class="wn-section-card wn-health-bar">
+            <div>
+              <h2>本机 6 项健康体检（ops/check_workspace.py）</h2>
+              <p class="wn-muted" style="margin:4px 0 0">默认 100% 纯只读（不改仓内快照），实时核查登记表、路径存在性、Git 远端与本地 hooksPath 覆盖、多工具绑定断链、5 文件 git_guard 与导航插件一致性。</p>
+            </div>
+            <div class="wn-health-controls">
+              <label class="wn-check-label">
+                <input id="chk-strict-dirty" type="checkbox" checked />
+                <span>--strict-dirty</span>
+              </label>
+              <button id="btn-run-health" class="wn-btn wn-btn-primary">▶ 运行只读体检</button>
+              <button id="btn-update-bind-snap" class="wn-btn wn-btn-secondary">💾 更新本机绑定快照</button>
+              <button id="btn-inject-health" class="wn-btn wn-btn-secondary" style="display:none">📎 带入排查</button>
+            </div>
+          </div>
+          <div id="health-result" class="wn-health-result"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- In-panel document preview modal -->
+    <div id="doc-modal" class="wn-modal-backdrop" style="display:none" role="dialog" aria-modal="true">
+      <div class="wn-modal">
+        <div class="wn-modal-head">
+          <div class="wn-modal-title-wrap">
+            <strong id="doc-modal-title">文档预览</strong>
+            <span id="doc-modal-path" class="wn-mono wn-muted"></span>
+          </div>
+          <div class="wn-modal-actions">
+            <button id="doc-modal-copy" class="wn-btn wn-btn-secondary wn-btn-sm">复制路径</button>
+            <button id="doc-modal-close" class="wn-btn wn-btn-ghost wn-btn-sm">✕ 关闭</button>
+          </div>
+        </div>
+        <pre id="doc-modal-body" class="wn-modal-pre"></pre>
+      </div>
+    </div>
+
+    <div id="wn-toast" class="wn-toast" role="status" aria-live="polite"></div>
+  </div>
+  <script>/* __WN_INLINE_JS__ */</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# === Python / Node / 系统缓存 ===
+**/__pycache__/
+**/node_modules/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+
+# === 插件预构建面板需入 Git（覆盖全局 core.excludesfile 的 dist/ 规则，N 机拉取即用） ===
+!plugins/workspace-navigator/ui/dist/

@@ -1,0 +1,61 @@
+# 全局 Git 忽略模板（多端安全防线 · core.excludesfile）
+# 与各仓库本地 .gitignore 协同工作，兜底拦截原始数据、模型权重、二进制与本地密钥文件
+
+# === 原始/中间数据与重型资产 ===
+**/data/*
+!**/data/schema.md
+data_exports/
+_local_assets/
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.xlsx
+*.xls
+*.rds
+*.rdata
+*.RData
+*.pkl
+*.joblib
+*.h5
+*.onnx
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.db
+*.sqlite
+*.zip
+*.7z
+*.rar
+
+# === 构建产物与可执行文件 ===
+release/
+dist/
+build/
+*.exe
+
+# === 凭据与本地机密文件 ===
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.odps
+.odps
+.odps.*
+!.odps.example
+odps_config.json
+*.pem
+*.key
+
+# === 临时与缓存 ===
+_ai_runs/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.Rproj.user/
+.Rhistory
+.RDataTmp*
+.DS_Store
+Thumbs.db

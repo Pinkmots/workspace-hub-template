@@ -1,0 +1,12 @@
+{
+  "name": "workspace-navigator",
+  "displayName": "工作区导航",
+  "description": "多端通用工作区可视化插件入口（左侧边栏全屏 + 对话右侧 + 辅助面板）与手动 /workspace-navigator 斜杠命令。日常对话零注入（全部 MCP 工具仅对面板可见、Skill 关闭自动注入），支持四域导航（hub / queue / active / infra）、落位路径生成、跨机 --who-uses 绑定反查、跨机空间统计与一键健康体检。",
+  "version": "3.0.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/workspace-navigator 查一下某个已有项目在哪、当前属于哪个域、各机存在状态和同步方式是什么？",
+    "/workspace-navigator 我要新建一个工作项目、个人工具库或实验目录，应该放哪里、怎么开工作区？",
+    "/workspace-navigator 帮我反查某个目录有没有跨机或本机工具绑定，删除或改名前要注意哪些红线？"
+  ]
+}

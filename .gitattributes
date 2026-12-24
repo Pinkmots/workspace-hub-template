@@ -1,0 +1,3 @@
+# Pin LF line endings for git_guard templates so POSIX /bin/sh hooks
+# never break under Windows core.autocrlf=true and SHA-256 parity stays identical.
+infra/git_guard/** text eol=lf

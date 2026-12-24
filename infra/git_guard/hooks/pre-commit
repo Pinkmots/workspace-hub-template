@@ -1,0 +1,114 @@
+#!/bin/sh
+# Global pre-commit anti-leak & boundary guard (v3 · multi-machine standard)
+# - Uses `set -uf` (no globbing surprises) and `--no-renames`
+# - Uses `${HOME}` instead of hardcoded usernames
+# - Resolves `--git-common-dir` for Worktree-safe local hook chaining
+# - Never prints matched secret values
+
+set -uf
+
+HOOK_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PY_GUARD="${HOOK_DIR}/pre_commit_secret_guard.py"
+
+# 1) Resolve Python interpreter (Fail-Closed; skips Windows Store stub RC=49)
+PYTHON_BIN=""
+if command -v py >/dev/null 2>&1 && py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+  PYTHON_BIN="py"
+elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1 && python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+elif [ -x "/c/uv_envs/dataworks/Scripts/python.exe" ] && "/c/uv_envs/dataworks/Scripts/python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+  PYTHON_BIN="/c/uv_envs/dataworks/Scripts/python.exe"
+elif [ -x "/c/uv_envs/base/Scripts/python.exe" ] && "/c/uv_envs/base/Scripts/python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+  PYTHON_BIN="/c/uv_envs/base/Scripts/python.exe"
+fi
+
+# 2) Layer 1: Python guard (keys/tokens/PEM/>20MB/forbidden ext/data/*/local patterns)
+if [ ! -f "$PY_GUARD" ]; then
+  echo "[BLOCKED] Global pre-commit hook: missing guard script: $PY_GUARD" >&2
+  exit 1
+fi
+if [ -z "$PYTHON_BIN" ]; then
+  echo "[BLOCKED] Global pre-commit hook: no Python interpreter found for pre_commit_secret_guard.py." >&2
+  exit 1
+fi
+
+if [ "$PYTHON_BIN" = "py" ]; then
+  PYTHONUTF8=1 "$PYTHON_BIN" -3 -B "$PY_GUARD"
+else
+  PYTHONUTF8=1 "$PYTHON_BIN" -B "$PY_GUARD"
+fi
+py_rc=$?
+if [ "$py_rc" -ne 0 ]; then
+  exit "$py_rc"
+fi
+
+# 3) Layer 2: Gitleaks staged scan (Fail-Closed unless SKIP_GITLEAKS=1)
+GITLEAKS_BIN=""
+if command -v gitleaks >/dev/null 2>&1; then
+  GITLEAKS_BIN="$(command -v gitleaks)"
+elif [ -n "${HOME:-}" ] && [ -x "${HOME}/AppData/Local/Microsoft/WinGet/Links/gitleaks.exe" ]; then
+  GITLEAKS_BIN="${HOME}/AppData/Local/Microsoft/WinGet/Links/gitleaks.exe"
+fi
+
+if [ -n "$GITLEAKS_BIN" ]; then
+  "$GITLEAKS_BIN" protect --staged --no-banner --redact --exit-code 1
+  gl_rc=$?
+  if [ "$gl_rc" -ne 0 ]; then
+    echo "[BLOCKED] Global pre-commit hook: Gitleaks detected potential secrets in staged changes." >&2
+    echo "          Remove plaintext secrets and load credentials from env vars or local secret files." >&2
+    exit 1
+  fi
+elif [ "${SKIP_GITLEAKS:-0}" = "1" ]; then
+  echo "[WARN] Global pre-commit hook: gitleaks not found, bypassed via SKIP_GITLEAKS=1." >&2
+else
+  echo "[BLOCKED] Global pre-commit hook: gitleaks not found in PATH (Fail-Closed). Set SKIP_GITLEAKS=1 only for emergency bypass." >&2
+  exit 1
+fi
+
+# 4) Layer 3: Shell defense-in-depth LTAI guard (--no-renames + -c core.quotepath=false)
+staged_files="$(git -c core.quotepath=false diff --cached --name-only --no-renames --diff-filter=ACM)"
+if [ -n "$staged_files" ]; then
+  hit_files=""
+  OLD_IFS="${IFS:-}"
+  IFS='
+'
+  for f in $staged_files; do
+    matched="$(git -c core.quotepath=false diff --cached -U0 --no-renames -- "$f" 2>/dev/null \
+      | grep -E '^\+[^+]' \
+      | grep -oE 'LTAI[0-9A-Za-z]{12,}' \
+      | grep -viE '(xxx|your|example|dummy|123456|placeholder|redacted)' \
+      | head -n 1 || true)"
+    if [ -n "$matched" ]; then
+      hit_files="${hit_files}  - ${f}
+"
+    fi
+  done
+  if [ -n "$OLD_IFS" ]; then
+    IFS="$OLD_IFS"
+  else
+    unset IFS
+  fi
+
+  if [ -n "$hit_files" ]; then
+    echo "[BLOCKED] Global pre-commit hook (shell guard): value-level LTAI AccessKey detected in staged files:" >&2
+    printf '%s' "$hit_files" >&2
+    echo "          Secret values are intentionally withheld. Use env vars or local credential files instead." >&2
+    exit 1
+  fi
+fi
+
+# 5) Chain repository-local pre-commit hook (Worktree-safe via --git-common-dir)
+common_dir="$(git -c core.quotepath=false rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ -n "$common_dir" ]; then
+  local_hook="${common_dir}/hooks/pre-commit"
+  if [ -f "$local_hook" ] && [ -x "$local_hook" ] && [ "$local_hook" != "${HOOK_DIR}/pre-commit" ]; then
+    case "$local_hook" in
+      *"/.config/git/hooks/pre-commit") ;;
+      *) "$local_hook" "$@" || exit $? ;;
+    esac
+  fi
+fi
+
+exit 0

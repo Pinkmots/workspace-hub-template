@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "navigator": {
+      "command": "py",
+      "args": [
+        "-3",
+        "-B",
+        "${PLUGIN_ROOT}/server/nav_mcp_server.py"
+      ],
+      "env": {
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
