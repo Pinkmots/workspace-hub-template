@@ -205,8 +205,11 @@ def _load_local_allowed_hosts() -> set[str]:
         hosts = data.get("allowed_push_hosts", [])
         if isinstance(hosts, list):
             return {str(h).strip().lower() for h in hosts if str(h).strip()}
-    except Exception:
-        pass
+    except Exception as exc:
+        sys.stderr.write(
+            f"[WARN] Global pre-push guard: failed to parse {LOCAL_GIT_PATTERNS} "
+            f"(allowed_push_hosts degraded to empty): {exc}\n"
+        )
     return set()
 
 

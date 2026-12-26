@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Fully isolated end-to-end 10-assertion sandbox self-test for workspace_hub (v3.2).
+"""Fully isolated end-to-end 11-assertion sandbox self-test for workspace_hub (v3.4).
 
 Pure Python 3 stdlib (run with `py -3 -B ops/selftest_sandbox.py`).
 Guarantees zero host pollution:
-- Locates host `gitleaks` BEFORE overriding env vars and prepends its directory to sandbox PATH.
+- Locates host `gitleaks` BEFORE overriding env vars and prepends its directory to full-mode sandbox PATH
+  (and strips `gitleaks` from PATH in light-default Assertion 11).
 - Isolates HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL
-  strictly inside `<TEMP>/ws_hub_v32_sandbox/fake_home`.
+  strictly inside `<TEMP>/ws_hub_v32_sandbox/fake_home*`.
 - Always passes `-SkipProfile -NonInteractive` to `ops/deploy.ps1`.
 - Cleans up `<TEMP>/ws_hub_v32_sandbox` in a `finally` block (unless `--keep-sandbox` is passed).
 """
@@ -138,7 +139,7 @@ def _copy_hub_skeleton(dst_hub: Path) -> None:
         "# Sandbox Hub\n\n> **最后更新**：2026-12-24\n\n- **Now**：sandbox test\n- **Next**：none\n- **Parked**：none\n",
     )
     _write_text(dst_hub / "AGENTS.md", "# Sandbox Agents\n")
-    _write_text(dst_hub / "INIT.md", "# Sandbox Init\n")
+    _write_text(dst_hub / "USAGE_GUIDE.md", "# Sandbox Usage Guide\n")
     _write_text(dst_hub / "queue" / "QUEUE.md", "# Sandbox Queue\n")
     _write_text(dst_hub / "active" / "BOARD.md", "# Sandbox Board\n")
     _write_text(dst_hub / "infra" / "README.md", "# Sandbox Infra\n")
@@ -331,7 +332,7 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
     sandbox_root.mkdir(parents=True, exist_ok=True)
 
     passed = 0
-    total = 10
+    total = 11
 
     def _pass(idx: int, label: str) -> None:
         nonlocal passed
@@ -381,23 +382,31 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
         def _deploy(
             hub_dir: Path,
             switch_hub_root: bool = False,
-            machine_id: str = "sandbox1",
+            machine_id: str | None = "sandbox1",
+            enable_git_guard: bool = True,
+            enable_plugin: bool = False,
+            env_override: dict[str, str] | None = None,
+            ws_override: Path | None = None,
         ) -> subprocess.CompletedProcess[str]:
             cmd = [
                 "pwsh",
                 "-NoProfile",
                 "-File",
                 str(hub_dir / "ops" / "deploy.ps1"),
-                "-MachineId",
-                machine_id,
                 "-WorkspaceRoot",
-                str(custom_ws),
+                str(ws_override or custom_ws),
                 "-SkipProfile",
                 "-NonInteractive",
             ]
+            if machine_id is not None:
+                cmd.extend(["-MachineId", machine_id])
+            if enable_git_guard:
+                cmd.append("-EnableGitGuard")
+            if enable_plugin:
+                cmd.append("-EnablePlugin")
             if switch_hub_root:
                 cmd.append("-SwitchHubRoot")
-            return _run(cmd, env=base_env, cwd=hub_dir)
+            return _run(cmd, env=(env_override or base_env), cwd=hub_dir)
 
         r_dep = _deploy(my_hub)
         _assert(r_dep.returncode == 0, f"A1 deploy my_hub failed: {r_dep.stdout}\n{r_dep.stderr}")
@@ -796,31 +805,44 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
         _pass(7, "Out-of-workspace external_hub full loop (push, preview, who-uses, stats, snapshot, goto)")
 
         # ------------------------------------------------------------------
-        # Assertion 8: pre_commit_secret_guard short-zone non-false-positive, GUARD_SIMULATE_20_DEV, B1 hub all-rules
+        # Assertion 8: pre_commit_secret_guard short-zone accuracy, GUARD_SIMULATE_20_DEV,
+        #              B1 hub rules + exclude_hub, P0-2 filename/path scan, P0-1 Fail-Closed
         # ------------------------------------------------------------------
         installed_pre_commit = fake_home / ".config" / "git" / "hooks" / "pre_commit_secret_guard.py"
-        _write_json(
-            fake_home / ".config" / "git" / "local_patterns.json",
-            {
-                "rules": [
-                    {"name": "code_rule", "pattern": "SANDBOX_CODE_SECRET_991", "zones": ["Code"]},
-                    {"name": "dev_rule", "pattern": "SANDBOX_DEV_SECRET_992", "zones": ["dev"]},
-                    {"name": "company_rule", "pattern": "SANDBOX_CORP_SECRET_993", "zones": ["Company"]},
-                ]
-            },
-        )
+        local_pat_file = fake_home / ".config" / "git" / "local_patterns.json"
+        valid_local_patterns = {
+            "rules": [
+                {"name": "code_rule", "pattern": "SANDBOX_CODE_SECRET_991", "zones": ["Code"]},
+                {"name": "dev_rule", "pattern": "SANDBOX_DEV_SECRET_992", "zones": ["dev"]},
+                {"name": "company_rule", "pattern": "SANDBOX_CORP_SECRET_993", "zones": ["Company"]},
+                {
+                    "name": "dev_only_hub_exempt",
+                    "pattern": "SANDBOX_DEV_ONLY_994",
+                    "zones": ["Code"],
+                    "exclude_hub": True,
+                },
+            ]
+        }
+        _write_json(local_pat_file, valid_local_patterns)
 
-        def _stage_and_test_precommit(repo_dir: Path, content: str, env_use: dict[str, str]) -> int:
-            probe = repo_dir / "_guard_probe.txt"
-            _write_text(probe, content + "\n")
-            _assert(_git(["add", "_guard_probe.txt"], repo_dir, env_use).returncode == 0, "stage probe failed")
+        def _stage_and_test_precommit_detail(
+            repo_dir: Path,
+            content: str,
+            env_use: dict[str, str],
+            filename: str = "_guard_probe.txt",
+        ) -> subprocess.CompletedProcess[str]:
+            probe = repo_dir / filename
+            _write_text(probe, content)
+            _assert(_git(["add", filename], repo_dir, env_use).returncode == 0, "stage probe failed")
             try:
-                res = _run(["py", "-3", "-B", str(installed_pre_commit)], env=env_use, cwd=repo_dir)
-                return res.returncode
+                return _run(["py", "-3", "-B", str(installed_pre_commit)], env=env_use, cwd=repo_dir)
             finally:
-                _git(["reset", "HEAD", "--", "_guard_probe.txt"], repo_dir, env_use)
+                _git(["reset", "HEAD", "--", filename], repo_dir, env_use)
                 if probe.exists():
                     probe.unlink()
+
+        def _stage_and_test_precommit(repo_dir: Path, content: str, env_use: dict[str, str]) -> int:
+            return _stage_and_test_precommit_detail(repo_dir, content + "\n", env_use).returncode
 
         # 8a: External repo containing `/Code/` in path must NOT be falsely blocked
         _assert(
@@ -834,27 +856,69 @@ def run_all_assertions(keep_sandbox: bool = False) -> int:
             _stage_and_test_precommit(ext_short_zone_repo, "SANDBOX_DEV_SECRET_992", env_sim) == 1,
             "A8 GUARD_SIMULATE_20_DEV=1 failed to match 'dev' zone rule",
         )
-        # 8c: B1 — external_hub commits Company-only secret -> BLOCKED
+        # 8c: B1 — external_hub commits Company-only secret -> BLOCKED; exclude_hub rule -> ALLOWED
         _assert(
             _stage_and_test_precommit(external_hub, "SANDBOX_CORP_SECRET_993", base_env) == 1,
             "A8 B1 external_hub failed to activate Company-only private rule",
         )
-        # 8d: B1 — in-workspace my_hub commits Company-only secret -> BLOCKED
+        _assert(
+            _stage_and_test_precommit(external_hub, "SANDBOX_DEV_ONLY_994", base_env) == 0,
+            "A8 exclude_hub rule falsely blocked external_hub",
+        )
+        # 8d: B1 — in-workspace my_hub commits Company-only secret -> BLOCKED; exclude_hub rule -> ALLOWED
         _assert(_deploy(my_hub, switch_hub_root=True).returncode == 0, "A8 re-deploy my_hub failed")
         _assert(
             _stage_and_test_precommit(my_hub, "SANDBOX_CORP_SECRET_993", base_env) == 1,
             "A8 B1 in-workspace my_hub failed to activate Company-only private rule",
         )
-        # 8e: Code/my_app matches Code rule; Company/team_a/reg_local does not match Code rule
+        _assert(
+            _stage_and_test_precommit(my_hub, "SANDBOX_DEV_ONLY_994", base_env) == 0,
+            "A8 exclude_hub rule falsely blocked my_hub",
+        )
+        # 8e: Code/my_app matches Code & exclude_hub rules; Company/team_a/reg_local does not match Code rule
         _assert(
             _stage_and_test_precommit(my_app, "SANDBOX_CODE_SECRET_991", base_env) == 1,
             "A8 Code/my_app should match Code rule",
         )
         _assert(
+            _stage_and_test_precommit(my_app, "SANDBOX_DEV_ONLY_994", base_env) == 1,
+            "A8 Code/my_app should still match exclude_hub Code rule",
+        )
+        _assert(
             _stage_and_test_precommit(reg_local, "SANDBOX_CODE_SECRET_991", base_env) == 0,
             "A8 Company/team_a/reg_local should not match Code rule",
         )
-        _pass(8, "pre_commit_secret_guard short-zone accuracy, GUARD_SIMULATE_20_DEV & B1 hub all-rules")
+        # 8f: P0-2 filename/path scan catches empty 0-byte file with sensitive filename
+        r_fname = _stage_and_test_precommit_detail(
+            my_app, "", base_env, filename="SANDBOX_CODE_SECRET_991_empty.txt"
+        )
+        _assert(
+            r_fname.returncode == 1
+            and "(filename/path)" in r_fname.stderr
+            and "[REDACTED]" in r_fname.stderr,
+            f"A8 P0-2 filename scan did not block empty sensitive filename: rc={r_fname.returncode} err={r_fname.stderr}",
+        )
+        # 8g: P0-1 Fail-Closed on malformed JSON (with line number & --no-verify hint) and bad regex
+        try:
+            _write_text(local_pat_file, '{\n  "rules": [\n')
+            r_bad_json = _stage_and_test_precommit_detail(my_app, "benign\n", base_env)
+            _assert(
+                r_bad_json.returncode == 1
+                and "JSON syntax error" in r_bad_json.stderr
+                and "--no-verify" in r_bad_json.stderr,
+                f"A8 P0-1 malformed JSON did not Fail-Closed properly: rc={r_bad_json.returncode} err={r_bad_json.stderr}",
+            )
+            _write_json(local_pat_file, {"rules": [{"name": "broken_rx_rule", "pattern": "[unclosed"}]})
+            r_bad_rx = _stage_and_test_precommit_detail(my_app, "benign\n", base_env)
+            _assert(
+                r_bad_rx.returncode == 1
+                and "broken_rx_rule" in r_bad_rx.stderr
+                and "--no-verify" in r_bad_rx.stderr,
+                f"A8 P0-1 invalid regex did not Fail-Closed properly: rc={r_bad_rx.returncode} err={r_bad_rx.stderr}",
+            )
+        finally:
+            _write_json(local_pat_file, valid_local_patterns)
+        _pass(8, "pre_commit_secret_guard zone accuracy, exclude_hub, P0-2 filename scan & P0-1 Fail-Closed")
 
         # ------------------------------------------------------------------
         # Assertion 9: Snapshot 2-level truncation, {zone:company} expansion, dynamic goto
@@ -994,6 +1058,189 @@ console.log(expanded);
             f"A10 v1 skip_unregistered_git_scan_prefixes failed for Cold: {d_v1_ok['warnings']}",
         )
         _pass(10, "v1 placement.json backward compatibility (0 ERROR, 1 upgrade WARN, defaults intact)")
+
+        # ------------------------------------------------------------------
+        # Assertion 11: Light-default zero-dependency first-run (no gitleaks, no AGY/DSH,
+        #               no machine_id, ZIP 0 ERROR 0 WARN & GitHub clone 0 ERROR 1 WARN,
+        #               optional domains.infra & sensitive manual hard-block)
+        # ------------------------------------------------------------------
+        fake_home_light = sandbox_root / "fake_home_light"
+        light_env = _build_base_env(fake_home_light, gitleaks_dir=None)
+        # Strip any PATH entries containing gitleaks to verify zero gitleaks dependency in light mode
+        orig_path_parts = [p for p in light_env.get("PATH", "").split(os.pathsep) if p]
+        filtered_path = [
+            p
+            for p in orig_path_parts
+            if not (Path(p) / "gitleaks.exe").is_file() and not (Path(p) / "gitleaks").is_file()
+        ]
+        light_env["PATH"] = os.pathsep.join(filtered_path)
+
+        light_ws = sandbox_root / "light_ws"
+        light_hub = light_ws / "40_Env" / "workspace_ops" / "workspace_hub"
+        _copy_hub_skeleton(light_hub)
+        # Use the real template registry/projects.yaml & registry/placement.json
+        shutil.copy2(REPO_HUB_ROOT / "registry" / "projects.yaml", light_hub / "registry" / "projects.yaml")
+        shutil.copy2(REPO_HUB_ROOT / "registry" / "placement.json", light_hub / "registry" / "placement.json")
+
+        # 11a: Reject reserved placeholder machine_id ('local' / 'default')
+        r_bad_mid = _deploy(
+            light_hub,
+            machine_id="local",
+            enable_git_guard=False,
+            enable_plugin=False,
+            env_override=light_env,
+            ws_override=light_ws,
+        )
+        _assert(r_bad_mid.returncode != 0, "A11 -MachineId local should be rejected")
+
+        # 11b: Default light deploy (no -MachineId, no -EnableGitGuard, no -EnablePlugin) on ZIP state (no .git)
+        r_light_dep = _deploy(
+            light_hub,
+            machine_id=None,
+            enable_git_guard=False,
+            enable_plugin=False,
+            env_override=light_env,
+            ws_override=light_ws,
+        )
+        _assert(
+            r_light_dep.returncode == 0,
+            f"A11 light-default deploy failed: {r_light_dep.stdout}\n{r_light_dep.stderr}",
+        )
+        light_local_json = fake_home_light / ".config" / "workspace-hub" / "local.json"
+        _assert(light_local_json.is_file(), "A11 light local.json missing")
+        light_lcfg = json.loads(light_local_json.read_text(encoding="utf-8-sig"))
+        _assert(light_lcfg.get("machine_id") == "", f"A11 expected empty machine_id, got: {light_lcfg}")
+        _assert(
+            not (fake_home_light / ".config" / "git" / "hooks").exists(),
+            "A11 light-default deploy should NOT install global git_guard hooks",
+        )
+
+        # ZIP state: 0 ERROR, 0 WARN, [5/6] & [6/6] SKIP, no unconfigured snapshot drift
+        r_zip_chk = _run(
+            ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py"), "--json"],
+            env=light_env,
+            cwd=light_hub,
+        )
+        _assert(r_zip_chk.returncode == 0, f"A11 ZIP state check failed: {r_zip_chk.stdout}\n{r_zip_chk.stderr}")
+        d_zip = json.loads(r_zip_chk.stdout)
+        _assert(d_zip["errors"] == [], f"A11 ZIP state emitted errors: {d_zip['errors']}")
+        _assert(d_zip["warnings"] == [], f"A11 ZIP state expected 0 warnings, got: {d_zip['warnings']}")
+        _assert(d_zip["git_guard"]["status"] == "skipped", f"A11 expected git_guard skipped: {d_zip['git_guard']}")
+        _assert(d_zip["navigator"]["status"] == "skipped", f"A11 expected navigator skipped: {d_zip['navigator']}")
+        _assert(
+            d_zip["bindings"]["snapshot_drift"] is False,
+            f"A11 unconfigured single-machine should not report snapshot drift: {d_zip['bindings']}",
+        )
+
+        r_zip_txt = _run(
+            ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py")],
+            env=light_env,
+            cwd=light_hub,
+        )
+        _assert(
+            "SKIP (optional" in r_zip_txt.stdout and "unconfigured.bindings.json" not in r_zip_txt.stdout,
+            f"A11 text output mismatch:\n{r_zip_txt.stdout}",
+        )
+
+        # 11c: GitHub Use-this-template clone state (.git + origin remote, sync: manual) -> 0 ERROR, 1 guidance WARN
+        _init_repo(light_hub, light_env, remote_url="https://github.com/example/personal-hub.git")
+        r_gh_chk = _run(
+            ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py"), "--json"],
+            env=light_env,
+            cwd=light_hub,
+        )
+        _assert(r_gh_chk.returncode == 0, f"A11 GitHub clone state failed: {r_gh_chk.stdout}\n{r_gh_chk.stderr}")
+        d_gh = json.loads(r_gh_chk.stdout)
+        _assert(d_gh["errors"] == [], f"A11 GitHub clone state emitted errors: {d_gh['errors']}")
+        _assert(
+            len(d_gh["warnings"]) == 1 and "sync='manual'" in d_gh["warnings"][0],
+            f"A11 GitHub clone state expected exactly 1 guidance WARN, got: {d_gh['warnings']}",
+        )
+
+        # 11d: Optional domains.infra removed + AGY dir exists without plugin installed -> still 0 ERROR & SKIP
+        (fake_home_light / ".gemini").mkdir(parents=True, exist_ok=True)
+        light_reg_path = light_hub / "registry" / "projects.yaml"
+        light_reg_orig = light_reg_path.read_text(encoding="utf-8")
+        light_reg_no_infra = "\n".join(
+            line for line in light_reg_orig.splitlines() if not line.strip().startswith("infra:")
+        ) + "\n"
+        _write_text(light_reg_path, light_reg_no_infra)
+        r_no_infra = _run(
+            ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py"), "--json"],
+            env=light_env,
+            cwd=light_hub,
+        )
+        _assert(r_no_infra.returncode == 0, f"A11 optional domains.infra failed: {r_no_infra.stdout}")
+        d_ni = json.loads(r_no_infra.stdout)
+        _assert(d_ni["errors"] == [], f"A11 optional domains.infra emitted errors: {d_ni['errors']}")
+        _assert(
+            d_ni["navigator"]["agy_status"] == "skipped" and d_ni["navigator"]["status"] == "skipped",
+            f"A11 AGY installed without plugin should still SKIP: {d_ni['navigator']}",
+        )
+
+        # 11e: Sensitive zone (10_Work) with sync: manual + network remote MUST still hard-block SECURITY BOUNDARY
+        sens_manual = light_ws / "10_Work" / "team_x" / "sens_manual"
+        _init_repo(sens_manual, light_env, remote_url="https://github.com/example/sens_leak.git")
+        _write_text(
+            light_reg_path,
+            light_reg_orig
+            + "\n  - id: sens_manual\n    name: Sensitive Manual\n    path: 10_Work/team_x/sens_manual\n    domain: active\n    sync: manual\n",
+        )
+        r_sens = _run(
+            ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py"), "--json"],
+            env=light_env,
+            cwd=light_hub,
+        )
+        _assert(r_sens.returncode == 1, f"A11 sensitive manual repo with remote MUST fail: {r_sens.stdout}")
+        d_sens = json.loads(r_sens.stdout)
+        _assert(
+            any("SECURITY BOUNDARY" in e and "sens_manual" in e for e in d_sens["errors"]),
+            f"A11 missing SECURITY BOUNDARY for sensitive manual repo: {d_sens['errors']}",
+        )
+
+        # 11f: Full opt-in (-EnableGitGuard -EnablePlugin -MachineId test) on clean template -> 0 ERROR, guard 5/5, AGY+DSH ok
+        _rmtree(sens_manual)
+        _write_text(light_reg_path, light_reg_orig)
+        (fake_home_light / ".dsh").mkdir(parents=True, exist_ok=True)
+        light_full_env = dict(light_env)
+        light_full_env["PATH"] = gitleaks_dir + os.pathsep + light_full_env.get("PATH", "")
+        r_optin = _deploy(
+            light_hub,
+            machine_id="test",
+            enable_git_guard=True,
+            enable_plugin=True,
+            env_override=light_full_env,
+            ws_override=light_ws,
+        )
+        _assert(
+            r_optin.returncode == 0,
+            f"A11 full opt-in deploy failed: {r_optin.stdout}\n{r_optin.stderr}",
+        )
+        try:
+            r_optin_chk = _run(
+                ["py", "-3", "-B", str(light_hub / "ops" / "check_workspace.py"), "--json"],
+                env=light_full_env,
+                cwd=light_hub,
+            )
+            _assert(
+                r_optin_chk.returncode == 0,
+                f"A11 full opt-in check failed: {r_optin_chk.stdout}\n{r_optin_chk.stderr}",
+            )
+            d_opt = json.loads(r_optin_chk.stdout)
+            _assert(d_opt["errors"] == [], f"A11 full opt-in emitted errors: {d_opt['errors']}")
+            _assert(d_opt["git_guard"]["parity"] == "5/5", f"A11 full opt-in guard parity: {d_opt['git_guard']}")
+            _assert(
+                d_opt["navigator"]["agy_status"] == "ok" and d_opt["navigator"]["dsh_status"] == "ok",
+                f"A11 full opt-in navigator mismatch: {d_opt['navigator']}",
+            )
+        finally:
+            dsh_junc = fake_home_light / ".agents" / "skills" / "workspace-navigator"
+            if dsh_junc.exists():
+                try:
+                    os.rmdir(dsh_junc)
+                except OSError:
+                    pass
+        _pass(11, "Light-default zero-dependency (ZIP 0E/0W, GH 0E/1W) + full opt-in (-EnableGitGuard -EnablePlugin -MachineId test)")
 
         print("=" * 72)
         print(f"SANDBOX SELFTEST PASS: {passed}/{total} assertions green (0 host pollution)")

@@ -26,7 +26,7 @@
    - 托管远端仓（`sync: github`）一律走标准 `git pull / push`；
    - 纯本地仓（`sync: local_git`）跨机同步只走受控离线 **`git clone --bare` 中转仓**或 **`git bundle`**，**严禁把活跃 `.git` 工作区放进网盘或实时文件同步工具**（极易导致索引与对象库损坏）。
 3. **全局 Git 防泄露 + 防误推双层钩子**：
-   - 由 [git_guard/](../git_guard/README.md) 通过 `ops/deploy.ps1` 统一部署至 `~/.config/git/`：
+   - 由 [git_guard/](../git_guard/README.md) 通过 `ops/deploy.ps1 -EnableGitGuard` 按需显式部署至 `~/.config/git/`：
      - `ignore`（`core.excludesfile`）：兜底拦截 `**/data/*`（放行 `!**/data/schema.md`）、大体积表格/权重/二进制与凭据文件；
      - `pre-commit`：提交前拦截密钥、大文件、禁传后缀与本机私有敏感模式（`~/.config/git/local_patterns.json`）；
      - `pre-push`：推送前按 `registry/projects.yaml` 校验远端边界（工作区内及仓外 `hub` 本体仅精确匹配 `sync: github` 或命中本机 `allowed_push_hosts` 放行外网远端；统一使用 `--git-common-dir` 防止 Worktree 绕过，异常 Fail-Closed）。

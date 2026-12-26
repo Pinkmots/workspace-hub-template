@@ -21,8 +21,9 @@ $files = Get-ChildItem -LiteralPath $Root -Recurse -File -Filter '*.md' | Where-
 
 foreach ($f in $files) {
     $rawText = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
-    # 移除围栏代码块，避免模板/示例代码中的占位链接误报
+    # 移除围栏代码块与行内反引号代码，避免模板/示例代码中的占位链接误报
     $cleanText = [regex]::Replace($rawText, '(?ms)^```.*?^```', '')
+    $cleanText = [regex]::Replace($cleanText, '`[^`\r\n]+`', '')
     foreach ($m in [regex]::Matches($cleanText, '\]\(([^)#\s]+)(?:#[^)\s]*)?\)')) {
         $target = [uri]::UnescapeDataString($m.Groups[1].Value.Trim())
         if ($target -match '^(?i)(https?://|mailto:|customization://|ui://|orca://|#)') { continue }

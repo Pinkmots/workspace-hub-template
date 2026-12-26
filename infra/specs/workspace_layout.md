@@ -17,7 +17,7 @@
 
 ## 二、默认 6 大区预设与动态分区策略位
 
-> 下表为开箱默认 6 大区预设；若你要**自定义分区名称或增删分区**，直接修改 [registry/placement.json](../../registry/placement.json) 的 `zones[]` 并调整对应策略位即可（详见 [INIT.md](../../INIT.md) 与 [USAGE_GUIDE.md](../../USAGE_GUIDE.md) §四）。`workspace_hub` 本体既可放在默认控制面区，也原生支持放在工作区内任意子目录或工作区外独立目录。
+> 下表为开箱默认 6 大区预设；若你要**自定义分区名称或增删分区**，直接修改 [registry/placement.json](../../registry/placement.json) 的 `zones[]` 并调整对应策略位即可（详见 [USAGE_GUIDE.md](../../USAGE_GUIDE.md) §四）。`workspace_hub` 本体既可放在默认控制面区，也原生支持放在工作区内任意子目录或工作区外独立目录。
 
 | 默认一级目录 (`key`) | 物理边界与权属 | 默认策略位 (`sensitive` / `skip_git_scan` / `public_sanitize`) | 关键约束 |
 |---|---|---|---|

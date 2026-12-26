@@ -299,7 +299,7 @@ def build_overview_payload() -> dict[str, Any]:
 
         quick_docs: list[dict[str, str]] = []
         if exists and full_path.is_dir():
-            for fname in ("HUB.md", "INIT.md", "QUEUE.md", "BOARD.md", "AGENTS.md", "README.md", "REVIEW.md"):
+            for fname in ("HUB.md", "USAGE_GUIDE.md", "QUEUE.md", "BOARD.md", "AGENTS.md", "README.md", "REVIEW.md"):
                 cand = full_path / fname
                 if cand.is_file():
                     quick_docs.append(
@@ -363,7 +363,7 @@ def build_overview_payload() -> dict[str, Any]:
 
     key_docs_spec = [
         ("HUB.md（Hub · 总驾驶舱）", hub_root / "HUB.md"),
-        ("INIT.md（初始化与自定义分区上手指南）", hub_root / "INIT.md"),
+        ("USAGE_GUIDE.md（完整上手、自定义分区与排障指南）", hub_root / "USAGE_GUIDE.md"),
         ("AGENTS.md（本仓治理与脱敏边界）", hub_root / "AGENTS.md"),
         ("queue/QUEUE.md（施工域队列）", hub_root / "queue" / "QUEUE.md"),
         ("active/BOARD.md（在用域台账）", hub_root / "active" / "BOARD.md"),

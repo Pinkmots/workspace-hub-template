@@ -18,8 +18,6 @@ elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(0 if
   PYTHON_BIN="python3"
 elif command -v python >/dev/null 2>&1 && python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
   PYTHON_BIN="python"
-elif [ -x "/c/uv_envs/base/Scripts/python.exe" ] && "/c/uv_envs/base/Scripts/python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
-  PYTHON_BIN="/c/uv_envs/base/Scripts/python.exe"
 fi
 
 # 2) Layer 1: Python guard (keys/tokens/PEM/>20MB/forbidden ext/data/*/local patterns)

@@ -19,15 +19,15 @@
 
 ---
 
-## 二、多端一键部署与验收
+## 二、按需一键部署与验收（显式 Opt-in）
 
-在任意机器拉取 `workspace_hub` 后，直接运行仓根目录一键部署脚本（内部会自动调用本目录 `sync_plugin.ps1` 并写 `~/.config/workspace-hub/local.json`）：
+`ops/deploy.ps1` 默认不安装插件；在任意机器拉取 `workspace_hub` 后，显式传入 `-EnablePlugin` 即可自动调用本目录 `sync_plugin.ps1` 并更新 `~/.config/workspace-hub/local.json`：
 
 ```powershell
-pwsh -File ops/deploy.ps1
+pwsh -File ops/deploy.ps1 -EnablePlugin
 ```
 
-如修改了 `ui/src/`，先在 `ui/` 运行 `npm run build` 更新预编译 `ui/dist/panel.html`（已入 Git，他机拉取即用、无需 Node），再跑一键部署并**刷新 / 重启 AGY MCP Server**。
+如修改了 `ui/src/`，先在 `ui/` 运行 `npm run build` 更新预编译 `ui/dist/panel.html`（已入 Git，他机拉取即用、无需 Node），再跑 `pwsh -File ops/deploy.ps1 -EnablePlugin` 并**刷新 / 重启 AGY MCP Server**。
 
 - **AGY 插件管理页**：[工作区导航](customization://workspace-navigator)
 - **服务端冒烟测试**：`py -3 -B plugins/workspace-navigator/server/nav_mcp_server.py --smoke-test`

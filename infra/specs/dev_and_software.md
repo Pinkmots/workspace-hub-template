@@ -202,4 +202,4 @@ uv pip install --python C:\uv_envs\myenv\Scripts\python.exe -r requirements.txt
 3. **本机私有配置与 AI 客户端凭据（严禁上传公网盘）**：
    - `~/.config/workspace-hub/local.json` 与 `~/.config/git/local_patterns.json`；
    - AI 客户端本地目录（如 `~/.gemini/`、`~/.dsh/`）含本地 OAuth/API 凭据与历史对话，备份前须**先从系统托盘彻底退出客户端**，仅存离线加密盘，严禁上传公网盘；
-   - 新机装完 Git / `pwsh` / `py` / `gitleaks` 后，拉下自己的私有 `workspace_hub` 跑一次 `pwsh -File ops/deploy.ps1` 即可秒级恢复全部导航、跳转与双层安全护栏。
+   - 新机装完 Git / `pwsh` / `py`（如需 `git_guard` 再装 `gitleaks`）后，拉下自己的私有 `workspace_hub` 跑一次 `pwsh -File ops/deploy.ps1 -MachineId <本机短名>`（按需附加 `-EnableGitGuard` / `-EnablePlugin`）即可秒级恢复全部导航、跳转与可选安全护栏。

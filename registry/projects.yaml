@@ -13,7 +13,7 @@
 #   planned  [选填] true 表示规划中尚未在磁盘落盘（省略表示常规活跃项目）
 
 schema_version: 3
-updated_at: "2026-12-24"
+updated_at: "2026-12-26"
 workspace_root_env: WORKSPACE_ROOT
 
 # 四域入口（驱动导航面板四域卡片与看板直达）
@@ -29,19 +29,19 @@ projects:
     name: workspace_hub（个人工作区管理系统）
     path: 40_Env/workspace_ops/workspace_hub
     domain: hub
-    sync: github
+    sync: manual
     aliases: [hub, nav_hub, 总控, 看板]
-    notes: "唯一活跃治理总控仓（1 Hub + 3 底座 + 3 自治域），建议托管于个人私有 GitHub"
-
-  - id: workspace_navigator
-    name: 工作区导航插件（AGY MCP App 面板 + 手动 Skill）
-    path: 40_Env/workspace_ops/workspace_hub/plugins/workspace-navigator
-    domain: hub
-    sync: github
-    aliases: [nav, navigator, 导航插件]
-    notes: "自包含可视化导航面板（全工具 app-only 零侵入）与手动 /workspace-navigator 技能"
+    notes: "唯一活跃治理总控仓；如托管于个人私有 GitHub 并启用 git_guard，请改为 sync: github"
 
   # ==================== 示例条目（按需取消注释并替换为你自己的项目） ====================
+  # - id: workspace_navigator
+  #   name: 工作区导航插件（AGY MCP App 面板 + 手动 Skill）
+  #   path: 40_Env/workspace_ops/workspace_hub/plugins/workspace-navigator
+  #   domain: hub
+  #   sync: manual
+  #   aliases: [nav, navigator, 导航插件]
+  #   notes: "可选可视化导航面板（启用 ops/deploy.ps1 -EnablePlugin 后可按需取消注释）"
+  #
   # - id: my_toolkit
   #   name: 个人通用工具库
   #   path: 20_Dev/toolkits/my_toolkit

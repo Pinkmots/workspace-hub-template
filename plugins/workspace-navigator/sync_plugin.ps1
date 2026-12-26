@@ -1,6 +1,6 @@
 ﻿# plugins/workspace-navigator/sync_plugin.ps1
 # 同步/挂载 workspace-navigator 到 Antigravity（实目录 MCP App + 手动 Skill）与 DSH（NTFS Junction）
-# 推荐直接通过仓库根目录 `ops/deploy.ps1` 统一调用本脚本。
+# 推荐直接通过仓库根目录 `ops/deploy.ps1 -EnablePlugin` 统一调用本脚本。
 
 [CmdletBinding()]
 param()

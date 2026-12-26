@@ -1,22 +1,23 @@
-﻿# ops/deploy.ps1 — workspace_hub 多端一键幂等部署脚本（N 机平等）
+﻿# ops/deploy.ps1 — workspace_hub 多端一键幂等部署脚本（v3.4 · 轻默认 + 进阶 Opt-in）
 #
-# 功能：
-# 1. 写入/更新仓外本地指针 ~/.config/workspace-hub/local.json（绝不入 Git、绝不覆盖本机既有 extra_roots / ignored_agy_orphans）
-# 2. 部署全局 Git 安全护栏 infra/git_guard/ -> ~/.config/git/（强制 LF 归一化 + 绑定 core.excludesfile & core.hooksPath）
-# 3. 同步 workspace-navigator 插件（AGY 实目录 + DSH Junction）
-# 4. 幂等更新 PowerShell 7 与 PowerShell 5.1 双 $PROFILE 的 goto.ps1 挂载块
+# 默认轻部署行为：
+#   1. 写入/更新仓外本地指针 ~/.config/workspace-hub/local.json（单机允许 machine_id 留空；绝不覆盖 extra_roots / ignored_agy_orphans）
+#   2. 幂等更新 PowerShell 7 与 PowerShell 5.1 双 $PROFILE 的 goto.ps1 挂载块（可用 -SkipProfile 跳过）
+#
+# 进阶显式 Opt-in（默认不启用，按需传参开启）：
+#   -EnableGitGuard : 部署全局 Git 安全护栏 infra/git_guard/ -> ~/.config/git/（LF 归一化 + core.excludesfile & core.hooksPath）
+#   -EnablePlugin   : 同步 workspace-navigator 插件（AGY 实目录 + DSH Junction）
 #
 # 用法示例：
-#   pwsh -File ops/deploy.ps1
-#   pwsh -File ops/deploy.ps1 -MachineId home
-#   pwsh -File ops/deploy.ps1 -MachineId company -WorkspaceRoot "D:\Workspace"
+#   pwsh -File ops/deploy.ps1 -WorkspaceRoot "D:\Workspace"
+#   pwsh -File ops/deploy.ps1 -MachineId home -WorkspaceRoot "D:\Workspace" -EnableGitGuard -EnablePlugin
 
 [CmdletBinding()]
 param(
     [string]$MachineId = '',
     [string]$WorkspaceRoot = '',
-    [switch]$SkipGitGuard,
-    [switch]$SkipPlugin,
+    [switch]$EnableGitGuard,
+    [switch]$EnablePlugin,
     [switch]$SkipProfile,
     [switch]$NonInteractive,
     [switch]$ForceWorktree,
@@ -93,19 +94,29 @@ if ([string]::IsNullOrWhiteSpace($WorkspaceRoot) -or -not (Test-Path -LiteralPat
 }
 $WorkspaceRoot = (Resolve-Path -LiteralPath $WorkspaceRoot).Path.TrimEnd('\', '/')
 
-# Resolve short MachineId (never fall back to raw COMPUTERNAME!)
-if ([string]::IsNullOrWhiteSpace($MachineId)) {
+# Resolve short MachineId (single-machine mode allows empty; never fall back to raw COMPUTERNAME!)
+$explicitMachineId = $PSBoundParameters.ContainsKey('MachineId')
+$reservedMachineIds = @('local', 'default', 'unconfigured')
+if ($explicitMachineId) {
+    $MachineId = $MachineId.Trim()
+    if (
+        [string]::IsNullOrWhiteSpace($MachineId) -or
+        $MachineId -notmatch '^[a-zA-Z0-9_-]{2,24}$' -or
+        ($reservedMachineIds -contains $MachineId.ToLowerInvariant())
+    ) {
+        throw "无效的 machine_id '$MachineId'。请通过 -MachineId 指定 2~24 位字母/数字/短横线/下划线短名（如 home / company），且禁止使用占位词 local / default / unconfigured。"
+    }
+} else {
     if ($null -ne $existingCfg -and -not [string]::IsNullOrWhiteSpace("$($existingCfg.machine_id)")) {
         $MachineId = "$($existingCfg.machine_id)".Trim()
     } elseif (-not [string]::IsNullOrWhiteSpace($env:WORKSPACE_MACHINE)) {
         $MachineId = $env:WORKSPACE_MACHINE.Trim()
-    } elseif (-not $NonInteractive) {
-        $inputId = Read-Host '请输入本机脱敏短名 machine_id（例如 home / company / laptop，严禁使用含资产号的主机名）'
-        $MachineId = $inputId.Trim()
+        if ($MachineId -notmatch '^[a-zA-Z0-9_-]{2,24}$' -or ($reservedMachineIds -contains $MachineId.ToLowerInvariant())) {
+            throw "无效的环境变量 WORKSPACE_MACHINE '$MachineId'。请设置为 2~24 位合法短名（且不可为 local / default / unconfigured）。"
+        }
+    } else {
+        $MachineId = ''
     }
-}
-if ([string]::IsNullOrWhiteSpace($MachineId) -or $MachineId -notmatch '^[a-zA-Z0-9_-]{2,24}$') {
-    throw "无效的 machine_id '$MachineId'。请通过 -MachineId 指定 2~24 位字母/数字/短横线短名（如 home / company）。"
 }
 
 # Preserve machine-specific fields from existing local.json
@@ -152,10 +163,11 @@ New-Item -ItemType Directory -Force -Path $LocalCfgDir | Out-Null
 $jsonOut = ($localPayload | ConvertTo-Json -Depth 5) -replace "`r`n", "`n"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($LocalCfgPath, $jsonOut + "`n", $utf8NoBom)
-Write-Host "[1/4] Local config updated : $LocalCfgPath (machine_id=$MachineId)" -ForegroundColor Green
+$machineLabel = if ([string]::IsNullOrWhiteSpace($MachineId)) { '<single-machine/unconfigured>' } else { $MachineId }
+Write-Host "[1/4] Local config updated : $LocalCfgPath (machine_id=$machineLabel)" -ForegroundColor Green
 
-# 2) Deploy global infra/git_guard/ -> ~/.config/git/ (strict LF normalization, preserves local_patterns.json)
-if (-not $SkipGitGuard) {
+# 2) Optional: Deploy global infra/git_guard/ -> ~/.config/git/ (strict LF normalization, preserves local_patterns.json)
+if ($EnableGitGuard) {
     $GuardSrc = Join-Path $HubRoot 'infra\git_guard'
     $GitCfg   = Join-Path $HOME '.config\git'
     $HooksDst = Join-Path $GitCfg 'hooks'
@@ -185,11 +197,11 @@ if (-not $SkipGitGuard) {
     git config --global core.hooksPath "$HooksPosix"
     Write-Host "[2/4] Global git_guard deployed (5 files LF-normalized): $GitCfg" -ForegroundColor Green
 } else {
-    Write-Host '[2/4] Global git_guard skipped (-SkipGitGuard)' -ForegroundColor Yellow
+    Write-Host '[2/4] Global git_guard skipped (light default; pass -EnableGitGuard to opt in)' -ForegroundColor DarkGray
 }
 
-# 3) Sync workspace-navigator plugin (AGY real dir + DSH junction)
-if (-not $SkipPlugin) {
+# 3) Optional: Sync workspace-navigator plugin (AGY real dir + DSH junction)
+if ($EnablePlugin) {
     $syncScript = Join-Path $HubRoot 'plugins\workspace-navigator\sync_plugin.ps1'
     if (-not (Test-Path -LiteralPath $syncScript)) {
         throw "Missing sync_plugin.ps1: $syncScript"
@@ -197,7 +209,7 @@ if (-not $SkipPlugin) {
     & $syncScript
     Write-Host '[3/4] Navigator plugin synced' -ForegroundColor Green
 } else {
-    Write-Host '[3/4] Navigator plugin skipped (-SkipPlugin)' -ForegroundColor Yellow
+    Write-Host '[3/4] Navigator plugin skipped (light default; pass -EnablePlugin to opt in)' -ForegroundColor DarkGray
 }
 
 # 4) Idempotently update both PowerShell 7 and PowerShell 5.1 $PROFILE
@@ -238,9 +250,21 @@ if (-not $SkipProfile) {
 }
 
 Write-Host ''
-Write-Host '=== 部署完成 · 下一步必做动作 ===' -ForegroundColor Cyan
-Write-Host '1. 如使用 Antigravity（AGY），请立即【刷新 / 重启 workspace-navigator MCP Server】以加载最新服务端代码。' -ForegroundColor Yellow
-Write-Host '2. 新开 PowerShell 终端即可使用新版 goto（支持 -Domain / -Zone / -All / -PrintPath）。' -ForegroundColor Cyan
-Write-Host '3. 运行以下体检与快照刷新命令完成验收：' -ForegroundColor Cyan
-Write-Host "   py -3 -B `"$HubRoot\ops\check_workspace.py`" --update-snapshots" -ForegroundColor White
-Write-Host "   py -3 -B `"$HubRoot\ops\check_workspace.py`" --strict-dirty" -ForegroundColor White
+Write-Host '=== 部署完成 · 下一步动作 ===' -ForegroundColor Cyan
+$stepNo = 1
+if ($EnablePlugin) {
+    Write-Host ("{0}. 如使用 Antigravity（AGY），请立即【刷新 / 重启 workspace-navigator MCP Server】以加载最新服务端代码。" -f $stepNo) -ForegroundColor Yellow
+    $stepNo++
+}
+if (-not $SkipProfile) {
+    Write-Host ("{0}. 新开 PowerShell 终端即可使用 goto（支持 -Domain / -Zone / -All / -PrintPath）。" -f $stepNo) -ForegroundColor Cyan
+    $stepNo++
+}
+Write-Host ("{0}. 运行以下只读体检命令完成验收：" -f $stepNo) -ForegroundColor Cyan
+Write-Host "   py -3 -B `"$HubRoot\ops\check_workspace.py`"" -ForegroundColor White
+if (-not [string]::IsNullOrWhiteSpace($MachineId)) {
+    Write-Host "   py -3 -B `"$HubRoot\ops\check_workspace.py`" --update-snapshots" -ForegroundColor White
+}
+if (-not $EnableGitGuard -or -not $EnablePlugin) {
+    Write-Host '提示：当前为轻量默认部署；如需全局 git_guard 或导航面板，请显式传入 -EnableGitGuard / -EnablePlugin。' -ForegroundColor DarkGray
+}

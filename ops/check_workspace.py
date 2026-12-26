@@ -140,21 +140,20 @@ def check_registry_and_placement(
     seen_ids: dict[str, str] = {}
     seen_aliases: dict[str, str] = {}
 
-    # 1) Validate domains block
-    for dom in wl.VALID_DOMAINS:
+    # 1) Validate domains block (hub/queue/active required; infra optional)
+    for dom in wl.PROJECT_DOMAINS:
         if dom not in domains:
             errors.append(f"domains: missing required domain '{dom}'")
+    for dom, spec in domains.items():
+        if dom not in wl.VALID_DOMAINS:
+            errors.append(f"domains: unknown domain key '{dom}'")
             continue
-        spec = domains[dom]
         if not isinstance(spec, dict) or not spec.get("dashboard") or not spec.get("label"):
             errors.append(f"domains.{dom}: requires both 'dashboard' and 'label'")
             continue
         dash_path = hub_root / Path(str(spec["dashboard"]))
         if not dash_path.is_file():
             errors.append(f"domains.{dom}: dashboard file not found: {spec['dashboard']}")
-    for dom in domains:
-        if dom not in wl.VALID_DOMAINS:
-            errors.append(f"domains: unknown domain key '{dom}'")
 
     # 2) Validate projects entries
     for idx, p in enumerate(projects):
@@ -297,7 +296,7 @@ def check_registry_and_placement(
         if schema_ver < 2 or missing_v2_policy:
             warnings.append(
                 f"placement.json schema_version={schema_ver} uses v1 compatibility defaults "
-                "(consider upgrading to v2 with explicit sensitive/skip_git_scan/public_sanitize flags; see INIT.md)"
+                "(consider upgrading to v2 with explicit sensitive/skip_git_scan/public_sanitize flags; see USAGE_GUIDE.md)"
             )
 
     return counts, errors, warnings
@@ -408,10 +407,6 @@ def check_git_repos(
         # Own .git directory/file exists
         if rel_ws:
             registered_git_rel.add(wl.normalize_rel_posix(rel_ws).lower())
-        if sync_mode == "manual":
-            warnings.append(
-                f"project '{p['id']}' ({disp}) has .git on disk but sync='manual' (set local_git or github)"
-            )
 
         head = wl.run_git(["rev-parse", "--short", "HEAD"], cwd=full).stdout.strip() or "?"
         branch = wl.run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=full).stdout.strip() or "?"
@@ -434,10 +429,28 @@ def check_git_repos(
         if sync_mode == "github" and not origin_urls:
             errors.append(f"sync=github repo missing origin remote: {p['id']} ({disp})")
 
-        if sync_mode in ("local_git", "manual") and net_remotes:
+        if sync_mode == "local_git" and net_remotes:
             for rk, ru in net_remotes:
                 errors.append(
-                    f"SECURITY BOUNDARY: sync={sync_mode} repo '{p['id']}' ({disp}) has network remote {rk}={ru}"
+                    f"SECURITY BOUNDARY: sync=local_git repo '{p['id']}' ({disp}) has network remote {rk}={ru}"
+                )
+        elif sync_mode == "manual":
+            if net_remotes:
+                if _is_sensitive_rel(rel_ws):
+                    for rk, ru in net_remotes:
+                        errors.append(
+                            f"SECURITY BOUNDARY: sync=manual sensitive repo '{p['id']}' ({disp}) has network remote {rk}={ru}"
+                        )
+                else:
+                    rk0, ru0 = net_remotes[0]
+                    extra_cnt = f" (+{len(net_remotes) - 1} more)" if len(net_remotes) > 1 else ""
+                    warnings.append(
+                        f"project '{p['id']}' ({disp}) has .git with network remote {rk0}={ru0}{extra_cnt} "
+                        "while sync='manual' (if hosted on private GitHub and enabling git_guard, set sync: github)"
+                    )
+            else:
+                warnings.append(
+                    f"project '{p['id']}' ({disp}) has .git on disk but sync='manual' (set local_git or github)"
                 )
 
         # Audit local core.hooksPath override (bypasses global pre-commit / pre-push!)
@@ -542,36 +555,41 @@ def check_bindings_and_snapshots(
             # One-way broken-link check ALWAYS emits WARN (never ERROR, per P0-6)
             warnings.append(f"broken {src_name.upper()} binding (path missing on disk): {rel or rp}")
 
-    # Build sanitized payload and compare read-only against existing snapshot
-    snap_path = wl.snapshots_dir(hub_root) / f"{machine_id}.bindings.json"
-    existing_snap = None
-    if snap_path.is_file():
-        try:
-            existing_snap = json.loads(snap_path.read_text(encoding="utf-8"))
-        except Exception:
-            existing_snap = None
-
-    new_payload = wl.build_bindings_snapshot_payload(
-        machine_id=machine_id,
-        workspace_root=workspace_root,
-        projects=projects,
-        placement=placement or {},
-        live_scan=live_scan,
-        previous_snapshot=existing_snap,
-        hub_root=hub_root,
-    )
-    serialized_new = json.dumps(new_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    serialized_old = snap_path.read_text(encoding="utf-8") if snap_path.is_file() else None
-    snapshot_changed = serialized_new != serialized_old
+    # Build sanitized payload and compare read-only against existing snapshot (skip in single-machine unconfigured mode)
+    snapshot_changed = False
     snapshot_updated = False
+    snapshot_file_rel = ""
 
-    if update_snapshots:
-        if not machine_configured:
+    if not machine_configured:
+        if update_snapshots:
             errors.append(
                 "cannot --update-snapshots without configured machine_id "
-                "(run ops/deploy.ps1 or pass --machine <short_name>; raw hostname is forbidden)"
+                "(run ops/deploy.ps1 -MachineId <short_name> or pass --machine <short_name>; raw hostname is forbidden)"
             )
-        else:
+    else:
+        snap_path = wl.snapshots_dir(hub_root) / f"{machine_id}.bindings.json"
+        snapshot_file_rel = str(snap_path.relative_to(hub_root).as_posix())
+        existing_snap = None
+        if snap_path.is_file():
+            try:
+                existing_snap = json.loads(snap_path.read_text(encoding="utf-8"))
+            except Exception:
+                existing_snap = None
+
+        new_payload = wl.build_bindings_snapshot_payload(
+            machine_id=machine_id,
+            workspace_root=workspace_root,
+            projects=projects,
+            placement=placement or {},
+            live_scan=live_scan,
+            previous_snapshot=existing_snap,
+            hub_root=hub_root,
+        )
+        serialized_new = json.dumps(new_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        serialized_old = snap_path.read_text(encoding="utf-8") if snap_path.is_file() else None
+        snapshot_changed = serialized_new != serialized_old
+
+        if update_snapshots:
             snapshot_updated = wl.write_json_if_changed(snap_path, new_payload)
             snapshot_changed = False
 
@@ -583,9 +601,13 @@ def check_bindings_and_snapshots(
         "snapshot_machines": sorted(all_snaps.keys()),
         "snapshot_drift": snapshot_changed,
         "snapshot_updated": snapshot_updated,
-        "snapshot_file": str(snap_path.relative_to(hub_root).as_posix()),
+        "snapshot_file": snapshot_file_rel,
     }
     return info, errors, warnings
+
+
+def _same_resolved_path(p1: Path, p2: Path) -> bool:
+    return os.path.normcase(str(p1.resolve(strict=False))) == os.path.normcase(str(p2.resolve(strict=False)))
 
 
 def check_git_guard(hub_root: Path) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -598,21 +620,29 @@ def check_git_guard(hub_root: Path) -> tuple[dict[str, Any], list[str], list[str
     info["core.excludesfile"] = excludes or "<unset>"
     info["core.hooksPath"] = hooks_path or "<unset>"
 
+    git_cfg_dir = Path.home() / ".config" / "git"
+    expected_hooks_dir = git_cfg_dir / "hooks"
+    hooks_enabled = bool(hooks_path) and _same_resolved_path(
+        Path(os.path.expanduser(hooks_path)), expected_hooks_dir
+    )
+
+    if not hooks_enabled:
+        info["status"] = "skipped"
+        info["parity"] = "skipped"
+        info["gitleaks"] = "skipped"
+        return info, errors, warnings
+
     if not excludes:
-        errors.append("global git core.excludesfile is not set (run ops/deploy.ps1)")
+        errors.append("global git core.excludesfile is not set (run ops/deploy.ps1 -EnableGitGuard)")
     else:
         ex_path = Path(os.path.expanduser(excludes))
         if not ex_path.is_file():
             errors.append(f"global git ignore file missing: {ex_path}")
 
-    if not hooks_path:
-        errors.append("global git core.hooksPath is not set (run ops/deploy.ps1)")
-    else:
-        hk_dir = Path(os.path.expanduser(hooks_path))
-        if not hk_dir.is_dir():
-            errors.append(f"global git hooks directory missing: {hk_dir}")
+    hk_dir = Path(os.path.expanduser(hooks_path))
+    if not hk_dir.is_dir():
+        errors.append(f"global git hooks directory missing: {hk_dir}")
 
-    git_cfg_dir = Path.home() / ".config" / "git"
     guard_dir = hub_root / "infra" / "git_guard"
     matched = 0
     for rel in GUARD_REL_FILES:
@@ -622,11 +652,14 @@ def check_git_guard(hub_root: Path) -> tuple[dict[str, Any], list[str], list[str
             errors.append(f"repo git_guard template missing: infra/git_guard/{rel}")
             continue
         if not installed.is_file():
-            errors.append(f"installed global git guard file missing: {installed} (run ops/deploy.ps1)")
+            errors.append(
+                f"installed global git guard file missing: {installed} (run ops/deploy.ps1 -EnableGitGuard)"
+            )
             continue
         if wl.sha256_file(installed) != wl.sha256_file(template):
             warnings.append(
-                f"global git guard drift: ~/.config/git/{rel} differs from repo infra/git_guard/{rel} (run ops/deploy.ps1)"
+                f"global git guard drift: ~/.config/git/{rel} differs from repo infra/git_guard/{rel} "
+                "(run ops/deploy.ps1 -EnableGitGuard)"
             )
         else:
             matched += 1
@@ -659,6 +692,7 @@ def check_git_guard(hub_root: Path) -> tuple[dict[str, Any], list[str], list[str
         ).stdout.strip()
         info["gitleaks"] = ver or gitleaks_bin
 
+    info["status"] = "fail" if errors else "ok"
     return info, errors, warnings
 
 
@@ -714,124 +748,121 @@ def check_navigator_mounts(hub_root: Path) -> tuple[dict[str, Any], list[str], l
                 f"ui/dist/panel.html may be stale (newer source file: {newest_name}; run 'npm run build' in ui/)"
             )
 
-    # 3) AGY Plugin mount (skipped cleanly if AGY not installed on this machine)
-    if agy_home.is_dir():
-        if not agy_plugin_dir.exists():
-            errors.append(f"AGY plugin directory missing: {agy_plugin_dir} (run ops/deploy.ps1)")
-            info["agy_status"] = "missing"
-        else:
-            is_reparse = agy_plugin_dir.is_symlink() or (
-                hasattr(os.path, "isjunction") and os.path.isjunction(agy_plugin_dir)
+    # 3) AGY Plugin mount (optional; skipped cleanly if AGY or plugin dir not installed)
+    if agy_home.is_dir() and agy_plugin_dir.exists():
+        is_reparse = agy_plugin_dir.is_symlink() or (
+            hasattr(os.path, "isjunction") and os.path.isjunction(agy_plugin_dir)
+        )
+        if is_reparse:
+            errors.append(
+                f"AGY plugin mount is a junction/symlink ({agy_plugin_dir}); "
+                "AGY skips junctions under plugins/. Run ops/deploy.ps1 -EnablePlugin."
             )
-            if is_reparse:
-                errors.append(
-                    f"AGY plugin mount is a junction/symlink ({agy_plugin_dir}); "
-                    "AGY skips junctions under plugins/. Run ops/deploy.ps1."
-                )
-                info["agy_status"] = "invalid_junction"
-            else:
-                agy_errors_before = len(errors)
-                agy_manifest = agy_plugin_dir / "plugin.json"
-                agy_mcp_cfg = agy_plugin_dir / "mcp_config.json"
-                agy_skill_md = agy_plugin_dir / "skills" / "workspace-navigator" / "SKILL.md"
-                agy_server_py = agy_plugin_dir / "server" / "nav_mcp_server.py"
-
-                if not agy_manifest.is_file():
-                    errors.append(f"AGY plugin.json missing: {agy_manifest}")
-                else:
-                    try:
-                        mdata = json.loads(agy_manifest.read_text(encoding="utf-8"))
-                        if mdata.get("name") != "workspace-navigator":
-                            errors.append(f"AGY plugin.json name mismatch: {mdata.get('name')!r}")
-                    except Exception as exc:
-                        errors.append(f"AGY plugin.json invalid JSON: {exc}")
-
-                if not agy_mcp_cfg.is_file():
-                    errors.append(f"AGY mcp_config.json missing: {agy_mcp_cfg}")
-                else:
-                    try:
-                        mcp_text = agy_mcp_cfg.read_text(encoding="utf-8")
-                        if re.search(r"[A-Za-z]:[/\\]", mcp_text):
-                            errors.append("AGY mcp_config.json contains hardcoded machine path")
-                        mcp_data = json.loads(mcp_text)
-                        if not isinstance(mcp_data.get("mcpServers"), dict) or "navigator" not in mcp_data["mcpServers"]:
-                            errors.append("AGY mcp_config.json missing mcpServers.navigator entry")
-                    except Exception as exc:
-                        errors.append(f"AGY mcp_config.json invalid JSON: {exc}")
-
-                if not agy_skill_md.is_file():
-                    errors.append(f"AGY plugin SKILL.md missing: {agy_skill_md}")
-                else:
-                    content = agy_skill_md.read_text(encoding="utf-8", errors="replace")
-                    if "projects.yaml" not in content:
-                        warnings.append("AGY SKILL.md does not reference projects.yaml dynamically")
-                    if not re.search(r"(?m)^disable-model-invocation:\s*true\s*$", content):
-                        errors.append(
-                            "AGY SKILL.md missing 'disable-model-invocation: true' (daily auto-injection must stay off)"
-                        )
-
-                for forbidden in ("rules", "hooks.json", "agents"):
-                    if (agy_plugin_dir / forbidden).exists():
-                        errors.append(
-                            f"AGY workspace-navigator plugin must not contain '{forbidden}' (zero-intrusion violated)"
-                        )
-
-                # Inspect MCP tool visibility with dont_write_bytecode=True (no __pycache__ pollution!)
-                if agy_server_py.is_file():
-                    prev_dwbc = sys.dont_write_bytecode
-                    sys.dont_write_bytecode = True
-                    try:
-                        spec = importlib.util.spec_from_file_location("wn_server_check", str(agy_server_py))
-                        if spec and spec.loader:
-                            srv_mod = importlib.util.module_from_spec(spec)
-                            spec.loader.exec_module(srv_mod)
-                            tools = srv_mod.build_tool_definitions()
-                            exposed = [
-                                t.get("name")
-                                for t in tools
-                                if t.get("_meta", {}).get("ui", {}).get("visibility") != ["app"]
-                            ]
-                            if exposed:
-                                errors.append(
-                                    f"AGY MCP tools violate app-only zero-intrusion contract: {exposed}"
-                                )
-                    except Exception as exc:
-                        errors.append(f"AGY nav_mcp_server.py failed contract inspection: {exc}")
-                    finally:
-                        sys.dont_write_bytecode = prev_dwbc
-
-                for rel in PLUGIN_RUNTIME_FILES:
-                    src_f = plugin_src / Path(rel)
-                    dst_f = agy_plugin_dir / Path(rel)
-                    if not dst_f.is_file():
-                        errors.append(f"AGY installed file missing: {rel} (run ops/deploy.ps1)")
-                    elif src_f.is_file() and wl.sha256_file(dst_f) != wl.sha256_file(src_f):
-                        warnings.append(
-                            f"AGY {rel} differs from repo plugins/workspace-navigator/{rel} (run ops/deploy.ps1)"
-                        )
-
-                info["agy_status"] = "ok" if len(errors) == agy_errors_before else "error"
-
-    # 4) DSH Skill Junction (skipped cleanly if DSH/agents not installed)
-    if dsh_home_exists:
-        dsh_skill_md = dsh_skill_link / "SKILL.md"
-        if not dsh_skill_link.exists():
-            errors.append(f"DSH navigator skill junction missing: {dsh_skill_link} (run ops/deploy.ps1)")
-            info["dsh_status"] = "missing"
+            info["agy_status"] = "invalid_junction"
         else:
-            resolved = dsh_skill_link.resolve()
-            info["dsh_resolved_target"] = str(resolved)
-            if str(resolved).lower() != str(skill_src).lower():
-                errors.append(
-                    f"DSH skill junction points to unexpected target: {resolved} (expected {skill_src})"
-                )
-                info["dsh_status"] = "mismatch"
-            elif not dsh_skill_md.is_file():
-                errors.append(f"DSH SKILL.md not readable through junction: {dsh_skill_md}")
-                info["dsh_status"] = "error"
-            else:
-                info["dsh_status"] = "ok"
+            agy_errors_before = len(errors)
+            agy_manifest = agy_plugin_dir / "plugin.json"
+            agy_mcp_cfg = agy_plugin_dir / "mcp_config.json"
+            agy_skill_md = agy_plugin_dir / "skills" / "workspace-navigator" / "SKILL.md"
+            agy_server_py = agy_plugin_dir / "server" / "nav_mcp_server.py"
 
+            if not agy_manifest.is_file():
+                errors.append(f"AGY plugin.json missing: {agy_manifest}")
+            else:
+                try:
+                    mdata = json.loads(agy_manifest.read_text(encoding="utf-8"))
+                    if mdata.get("name") != "workspace-navigator":
+                        errors.append(f"AGY plugin.json name mismatch: {mdata.get('name')!r}")
+                except Exception as exc:
+                    errors.append(f"AGY plugin.json invalid JSON: {exc}")
+
+            if not agy_mcp_cfg.is_file():
+                errors.append(f"AGY mcp_config.json missing: {agy_mcp_cfg}")
+            else:
+                try:
+                    mcp_text = agy_mcp_cfg.read_text(encoding="utf-8")
+                    if re.search(r"[A-Za-z]:[/\\]", mcp_text):
+                        errors.append("AGY mcp_config.json contains hardcoded machine path")
+                    mcp_data = json.loads(mcp_text)
+                    if not isinstance(mcp_data.get("mcpServers"), dict) or "navigator" not in mcp_data["mcpServers"]:
+                        errors.append("AGY mcp_config.json missing mcpServers.navigator entry")
+                except Exception as exc:
+                    errors.append(f"AGY mcp_config.json invalid JSON: {exc}")
+
+            if not agy_skill_md.is_file():
+                errors.append(f"AGY plugin SKILL.md missing: {agy_skill_md}")
+            else:
+                content = agy_skill_md.read_text(encoding="utf-8", errors="replace")
+                if "projects.yaml" not in content:
+                    warnings.append("AGY SKILL.md does not reference projects.yaml dynamically")
+                if not re.search(r"(?m)^disable-model-invocation:\s*true\s*$", content):
+                    errors.append(
+                        "AGY SKILL.md missing 'disable-model-invocation: true' (daily auto-injection must stay off)"
+                    )
+
+            for forbidden in ("rules", "hooks.json", "agents"):
+                if (agy_plugin_dir / forbidden).exists():
+                    errors.append(
+                        f"AGY workspace-navigator plugin must not contain '{forbidden}' (zero-intrusion violated)"
+                    )
+
+            # Inspect MCP tool visibility with dont_write_bytecode=True (no __pycache__ pollution!)
+            if agy_server_py.is_file():
+                prev_dwbc = sys.dont_write_bytecode
+                sys.dont_write_bytecode = True
+                try:
+                    spec = importlib.util.spec_from_file_location("wn_server_check", str(agy_server_py))
+                    if spec and spec.loader:
+                        srv_mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(srv_mod)
+                        tools = srv_mod.build_tool_definitions()
+                        exposed = [
+                            t.get("name")
+                            for t in tools
+                            if t.get("_meta", {}).get("ui", {}).get("visibility") != ["app"]
+                        ]
+                        if exposed:
+                            errors.append(
+                                f"AGY MCP tools violate app-only zero-intrusion contract: {exposed}"
+                            )
+                except Exception as exc:
+                    errors.append(f"AGY nav_mcp_server.py failed contract inspection: {exc}")
+                finally:
+                    sys.dont_write_bytecode = prev_dwbc
+
+            for rel in PLUGIN_RUNTIME_FILES:
+                src_f = plugin_src / Path(rel)
+                dst_f = agy_plugin_dir / Path(rel)
+                if not dst_f.is_file():
+                    errors.append(f"AGY installed file missing: {rel} (run ops/deploy.ps1 -EnablePlugin)")
+                elif src_f.is_file() and wl.sha256_file(dst_f) != wl.sha256_file(src_f):
+                    warnings.append(
+                        f"AGY {rel} differs from repo plugins/workspace-navigator/{rel} (run ops/deploy.ps1 -EnablePlugin)"
+                    )
+
+            info["agy_status"] = "ok" if len(errors) == agy_errors_before else "error"
+
+    # 4) DSH Skill Junction (optional; skipped cleanly if DSH/agents or skill link not installed)
+    if dsh_home_exists and dsh_skill_link.exists():
+        dsh_skill_md = dsh_skill_link / "SKILL.md"
+        resolved = dsh_skill_link.resolve()
+        info["dsh_resolved_target"] = str(resolved)
+        if str(resolved).lower() != str(skill_src).lower():
+            errors.append(
+                f"DSH skill junction points to unexpected target: {resolved} (expected {skill_src})"
+            )
+            info["dsh_status"] = "mismatch"
+        elif not dsh_skill_md.is_file():
+            errors.append(f"DSH SKILL.md not readable through junction: {dsh_skill_md}")
+            info["dsh_status"] = "error"
+        else:
+            info["dsh_status"] = "ok"
+
+    info["status"] = (
+        "fail"
+        if errors
+        else ("skipped" if info["agy_status"] == "skipped" and info["dsh_status"] == "skipped" else "ok")
+    )
     return info, errors, warnings
 
 
@@ -1090,16 +1121,22 @@ def main() -> int:
     elif binding_info["snapshot_drift"]:
         print(
             f"      - [INFO] Local bindings differ from {binding_info['snapshot_file']}; "
-            "run 'py -3 ops/check_workspace.py --update-snapshots' to refresh."
+            "run 'py -3 -B ops/check_workspace.py --update-snapshots' to refresh."
         )
-    print(
-        f"[5/6] Global Git guard      : {'OK' if not e5 else 'FAIL'} "
-        f"(parity={guard_info.get('parity')}, gitleaks={guard_info.get('gitleaks')})"
-    )
-    print(
-        f"[6/6] Navigator AGY+DSH     : {'OK' if not e6 else 'FAIL'} "
-        f"(AGY={nav_info.get('agy_status')}, DSH={nav_info.get('dsh_status')}, ui_fresh={nav_info.get('ui_dist_fresh')})"
-    )
+    if guard_info.get("status") == "skipped":
+        print("[5/6] Global Git guard      : SKIP (optional; enable with ops/deploy.ps1 -EnableGitGuard)")
+    else:
+        print(
+            f"[5/6] Global Git guard      : {'OK' if not e5 else 'FAIL'} "
+            f"(parity={guard_info.get('parity')}, gitleaks={guard_info.get('gitleaks')})"
+        )
+    if not e6 and nav_info.get("status") == "skipped":
+        print("[6/6] Navigator AGY+DSH     : SKIP (optional; enable with ops/deploy.ps1 -EnablePlugin)")
+    else:
+        print(
+            f"[6/6] Navigator AGY+DSH     : {'OK' if not e6 else 'FAIL'} "
+            f"(AGY={nav_info.get('agy_status')}, DSH={nav_info.get('dsh_status')}, ui_fresh={nav_info.get('ui_dist_fresh')})"
+        )
     print("-" * 72)
     if all_warnings:
         print(f"WARNINGS ({len(all_warnings)}):")

@@ -21,7 +21,7 @@ disable-model-invocation: true
 2. **必读真相源（按问题类型按需读取，永不在本 Skill 硬编码项目清单或落位表）**：
    - **查已有项目**：读取 `registry/projects.yaml`（v3 极简模型：`domain: hub | queue | active`、`sync: github | local_git | manual`、`planned: true`、别名与备注；物理大区由 `path` 首段结合 `placement.json` 动态推导，仓外项归为 `other`）。
    - **查新建/落位规则与高危警示**：读取 `registry/placement.json`（分区与策略位以 `registry/placement.json` 的 `zones` 为准，含 `sensitive` / `skip_git_scan` / `public_sanitize`、`top_alerts`、`scenarios` 的 `{zone:<key>}` 路径模板与 `guardrails`）。
-   - **查当前 WIP 1+1 与跨机待办**：读取 `HUB.md`；施工队列看 `queue/QUEUE.md`；在用节奏与 `queue ↔ active` 流转看 `active/BOARD.md`；基建域入口看 `infra/README.md`；初次接管或自定义分区看 `INIT.md`。
+   - **查当前 WIP 1+1 与跨机待办**：读取 `HUB.md`；施工队列看 `queue/QUEUE.md`；在用节奏与 `queue ↔ active` 流转看 `active/BOARD.md`；基建域入口看 `infra/README.md`；初次接管或自定义分区看 `USAGE_GUIDE.md`。
    - **删改任意目录前反查绑定**：运行 `py -3 -B ops/check_workspace.py --who-uses <路径|id>`（支持未登记目录与 Worktree，同时核查本机 4+1 工具与 `infra/machines/snapshots/*.bindings.json` 跨机快照）。
    - **CLI Agent 只读入口与日常运维脚本**：
      - 只读结构化查询：`py -3 -B ops/check_workspace.py --json` / `--who-uses <路径|id> --json` / `--stats --json`

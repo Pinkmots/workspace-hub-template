@@ -12,7 +12,11 @@ Checks staged changes (Added/Copied/Modified, `--no-renames`) for:
    - PEM private key headers
    - Quoted AND unquoted secret assignments (`SECRET_KEY=...`, `api_secret: ...`, etc.)
 5. Optional machine-local sensitive pattern rules from untracked
-   `~/.config/git/local_patterns.json` (zero company table names hardcoded in Git)
+   `~/.config/git/local_patterns.json` (zero company table names hardcoded in Git):
+   - Fail-Closed if the file exists with malformed JSON, invalid schema, or bad regex
+   - Scans both staged file diffs AND staged relative filenames/paths (`--no-renames`)
+   - Supports optional `"exclude_hub": true` on rules that should apply to public/dev repos
+     without self-blocking legitimate hub navigation metadata
 
 Security & Unicode guarantees:
 - NEVER prints matched secret values (always outputs `[REDACTED]`).
@@ -240,41 +244,96 @@ def _resolve_guard_context() -> dict[str, Any]:
     }
 
 
-def _load_local_patterns(default_zones: list[str] | None = None) -> list[tuple[str, re.Pattern[str], list[str]]]:
-    """Load optional untracked machine-local sensitive patterns from ~/.config/git/local_patterns.json."""
+class LocalPatternsConfigError(Exception):
+    """Raised when an existing ~/.config/git/local_patterns.json is malformed (Fail-Closed)."""
+
+
+def _load_local_patterns(
+    default_zones: list[str] | None = None,
+) -> list[tuple[str, re.Pattern[str], list[str], bool]]:
+    """Load optional untracked machine-local sensitive patterns from ~/.config/git/local_patterns.json.
+
+    Missing file -> returns empty list.
+    Existing file with invalid JSON, non-dict top-level, invalid schema, or regex error -> Fail-Closed.
+    """
     if not LOCAL_PATTERNS_PATH.is_file():
         return []
     try:
-        data: Any = json.loads(LOCAL_PATTERNS_PATH.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return []
+        raw_text = LOCAL_PATTERNS_PATH.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise LocalPatternsConfigError(f"{LOCAL_PATTERNS_PATH}: cannot read file: {exc}") from exc
+    try:
+        data: Any = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise LocalPatternsConfigError(
+            f"{LOCAL_PATTERNS_PATH}:{exc.lineno}:{exc.colno}: JSON syntax error: {exc.msg}"
+        ) from exc
     if not isinstance(data, dict):
-        return []
+        raise LocalPatternsConfigError(
+            f"{LOCAL_PATTERNS_PATH}: top-level JSON value must be an object (got {type(data).__name__})"
+        )
 
     fallback_z = [str(z).lower().strip("/") for z in (default_zones or FALLBACK_PUBLIC_ZONES) if str(z).strip()]
-    compiled: list[tuple[str, re.Pattern[str], list[str]]] = []
-    # Format 1: {"rules": [{"name": "...", "pattern": "...", "zones": ["20_dev", "40_env"]}]}
-    for item in data.get("rules", []) if isinstance(data.get("rules"), list) else []:
-        if not isinstance(item, dict) or not item.get("pattern"):
-            continue
-        try:
-            rx = re.compile(str(item["pattern"]), re.IGNORECASE)
+    compiled: list[tuple[str, re.Pattern[str], list[str], bool]] = []
+
+    # Format 1: {"rules": [{"name": "...", "pattern": "...", "zones": ["20_dev", "40_env"], "exclude_hub": false}]}
+    raw_rules = data.get("rules")
+    if raw_rules is not None:
+        if not isinstance(raw_rules, list):
+            raise LocalPatternsConfigError(f"{LOCAL_PATTERNS_PATH}: 'rules' must be a JSON array")
+        for idx, item in enumerate(raw_rules):
+            if not isinstance(item, dict):
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: rules[{idx}] must be a JSON object"
+                )
+            rule_label = str(item.get("name") or f"rules[{idx}]")
+            pat = item.get("pattern")
+            if not isinstance(pat, str) or not pat.strip():
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: rule '{rule_label}' missing non-empty string 'pattern'"
+                )
             raw_z = item.get("zones")
+            if raw_z is not None and not isinstance(raw_z, list):
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: rule '{rule_label}' field 'zones' must be an array"
+                )
+            exclude_hub = item.get("exclude_hub", False)
+            if not isinstance(exclude_hub, bool):
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: rule '{rule_label}' field 'exclude_hub' must be boolean"
+                )
+            try:
+                rx = re.compile(pat, re.IGNORECASE)
+            except re.error as exc:
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: rule '{rule_label}' invalid regex: {exc}"
+                ) from exc
             zones = [str(z).lower().strip("/") for z in (raw_z if raw_z is not None else fallback_z)]
-            compiled.append((str(item.get("name") or "local sensitive pattern"), rx, zones))
-        except re.error:
-            continue
+            compiled.append((str(item.get("name") or "local sensitive pattern"), rx, zones, exclude_hub))
 
     # Format 2 shorthand: {"corp_table_patterns": ["..."], "apply_zones": ["20_dev", "40_env"]}
     raw_apply = data.get("apply_zones")
+    if raw_apply is not None and not isinstance(raw_apply, list):
+        raise LocalPatternsConfigError(f"{LOCAL_PATTERNS_PATH}: 'apply_zones' must be a JSON array")
     zones_default = [str(z).lower().strip("/") for z in (raw_apply if raw_apply is not None else fallback_z)]
-    for pat in data.get("corp_table_patterns", []) if isinstance(data.get("corp_table_patterns"), list) else []:
-        if not isinstance(pat, str) or not pat.strip():
-            continue
-        try:
-            compiled.append(("local corp table pattern", re.compile(pat, re.IGNORECASE), zones_default))
-        except re.error:
-            continue
+    raw_corp = data.get("corp_table_patterns")
+    if raw_corp is not None:
+        if not isinstance(raw_corp, list):
+            raise LocalPatternsConfigError(
+                f"{LOCAL_PATTERNS_PATH}: 'corp_table_patterns' must be a JSON array"
+            )
+        for idx, pat in enumerate(raw_corp):
+            if not isinstance(pat, str) or not pat.strip():
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: corp_table_patterns[{idx}] must be a non-empty string"
+                )
+            try:
+                rx = re.compile(pat, re.IGNORECASE)
+            except re.error as exc:
+                raise LocalPatternsConfigError(
+                    f"{LOCAL_PATTERNS_PATH}: corp_table_patterns[{idx}] invalid regex: {exc}"
+                ) from exc
+            compiled.append(("local corp table pattern", rx, zones_default, False))
     return compiled
 
 
@@ -294,14 +353,20 @@ def _expand_zone_tokens(zones: list[str], ctx: dict[str, Any]) -> set[str]:
     return tokens
 
 
-def _repo_matches_zones(repo_root: str, zones: list[str], ctx: dict[str, Any]) -> bool:
-    # B1 core rule: workspace_hub itself (in-workspace OR external) ALWAYS activates all private rules
+def _repo_matches_zones(
+    repo_root: str,
+    zones: list[str],
+    ctx: dict[str, Any],
+    exclude_hub: bool = False,
+) -> bool:
+    # B1 core rule: workspace_hub itself (in-workspace OR external) activates all private rules
+    # unless a rule explicitly opts out via `"exclude_hub": true`
     hub_root: Path | None = ctx.get("hub_root")
     if hub_root is not None and repo_root:
         repo_norm = str(Path(repo_root).resolve(strict=False)).lower()
         hub_norm = str(hub_root.resolve(strict=False)).lower()
         if repo_norm == hub_norm:
-            return True
+            return not exclude_hub
 
     if not zones or "*" in zones:
         return True
@@ -477,17 +542,35 @@ def main() -> int:
 
     repo_root = _get_canonical_repo_root()
     guard_ctx = _resolve_guard_context()
-    local_rules_all = _load_local_patterns(guard_ctx["default_public_zones"])
+    try:
+        local_rules_all = _load_local_patterns(guard_ctx["default_public_zones"])
+    except LocalPatternsConfigError as exc:
+        sys.stderr.write(
+            "[BLOCKED] Global pre-commit guard (pre_commit_secret_guard.py) failed to load "
+            "local_patterns.json (Fail-Closed):\n"
+            f"  - {exc}\n"
+            f"          Fix the JSON syntax or regex in {LOCAL_PATTERNS_PATH} and retry.\n"
+            "          Emergency bypass (use with caution): git commit --no-verify\n"
+        )
+        return 1
+
     active_local_rules = [
         (name, rx)
-        for name, rx, zones in local_rules_all
-        if _repo_matches_zones(repo_root, zones, guard_ctx)
+        for name, rx, zones, exclude_hub in local_rules_all
+        if _repo_matches_zones(repo_root, zones, guard_ctx, exclude_hub=exclude_hub)
     ]
 
     all_violations: list[str] = []
     for rel_path in staged_files:
         size = _get_staged_blob_size(rel_path)
         all_violations.extend(_check_filename_and_size(rel_path, size))
+        if active_local_rules:
+            for rule_name, rx in active_local_rules:
+                if rx.search(rel_path):
+                    all_violations.append(
+                        f"{rel_path} (filename/path) -> [REDACTED] (matched local sensitive rule '{rule_name}')"
+                    )
+                    break
         if size is None or size <= MAX_FILE_BYTES:
             all_violations.extend(_scan_staged_diff(rel_path, active_local_rules))
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-24",
+  "updated_at": "2026-12-26",
   "zones": [
     {
       "key": "inbox",
@@ -73,7 +73,7 @@
     {
       "id": "agy_sidebar",
       "severity": "critical",
-      "text": "AGY 侧边栏移除工作区会连带永久删除历史对话与 brain/——历史旧绑定只冻不删，绝不批量清理。"
+      "text": "部分 AI/IDE 客户端（如 AGY）在侧边栏移除工作区会连带永久删除历史对话与本地上下文——历史旧绑定只冻不删，绝不批量清理。"
     },
     {
       "id": "open_single_project",
@@ -90,8 +90,8 @@
     {
       "zone": "系统盘（通常 C:\\）",
       "title": "无状态系统、常规软件与可重建编程环境",
-      "put": "操作系统、常规安装版软件、IDE/Agent 本体、C:\\uv_envs\\、语言运行时与实时轻配置（~/.gemini、~/.dsh、~/.config/git、~/.config/workspace-hub）",
-      "avoid": "不可再生业务/个人数据、GB 级聊天记录、大模型权重；uv 虚拟环境在 C 盘时严禁把全局 UV_CACHE_DIR 改到其他分区"
+      "put": "操作系统、常规安装版软件、IDE/Agent 本体、可重建编程虚拟环境、语言运行时与实时轻配置（~/.config/git、~/.config/workspace-hub 及各 AI 客户端配置）",
+      "avoid": "不可再生业务/个人数据、GB 级聊天记录、大模型权重；Python 虚拟环境与包缓存（如 UV_CACHE_DIR）应保持同一分区以触发硬链接"
     },
     {
       "zone": "WORKSPACE_ROOT（默认 D:\\Workspace\\）",
@@ -355,8 +355,8 @@
     {
       "id": "agy_sidebar",
       "severity": "critical",
-      "title": "AGY 侧边栏防删对话红线",
-      "summary": "移出 AGY 工作区会连带永久删除该工作区的历史对话与 brain/ 数据。",
+      "title": "AI/IDE 侧边栏防删对话红线",
+      "summary": "部分 AI/IDE 客户端（如 AGY）移出工作区会连带永久删除该工作区的历史对话与本地上下文数据。",
       "rule": "历史旧绑定只冻不删、绝不批量移除；永远单开具体项目目录，绝不整盘打开 WORKSPACE_ROOT。"
     },
     {
@@ -383,9 +383,9 @@
     {
       "id": "env_and_cache",
       "severity": "medium",
-      "title": "UV_CACHE_DIR 同盘硬链接与大模型权重禁区",
-      "summary": "跨盘缓存会使 uv 硬链接失效导致空间暴涨；权重入工作区会污染同步与扫描。",
-      "rule": "日常 Python 虚拟环境在 C:\\uv_envs\\ 时严禁把全局 UV_CACHE_DIR 改到其他分区；HF_HOME / MODELSCOPE_CACHE / TORCH_HOME 严禁放进 WORKSPACE_ROOT。"
+      "title": "包缓存同盘硬链接与大模型权重禁区",
+      "summary": "跨盘缓存会使包管理器硬链接失效导致空间暴涨；权重入工作区会污染同步与扫描。",
+      "rule": "Python 虚拟环境与包缓存（如 UV_CACHE_DIR）保持同一磁盘分区以触发硬链接；HF_HOME / MODELSCOPE_CACHE / TORCH_HOME 等大模型权重严禁放进 WORKSPACE_ROOT。"
     },
     {
       "id": "pilot_first",
